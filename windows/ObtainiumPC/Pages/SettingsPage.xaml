@@ -28,6 +28,7 @@
                 <ComboBox x:Name="LanguageCombo" Header="Language" MinWidth="260" SelectionChanged="LanguageCombo_SelectionChanged"/>
                 <ComboBox x:Name="SortByCombo" Header="Sort apps by" MinWidth="260" SelectionChanged="SortByCombo_SelectionChanged"/>
                 <ComboBox x:Name="SortOrderCombo" Header="Sort order" MinWidth="260" SelectionChanged="SortOrderCombo_SelectionChanged"/>
+                <ToggleSwitch x:Name="SidePaneToggle" Header="Show a side pane (split the Apps view into list and details)" Toggled="SidePaneToggle_Toggled"/>
                 <ComboBox x:Name="DensityCombo" Header="App list density" MinWidth="260" SelectionChanged="DensityCombo_SelectionChanged"/>
                 <ToggleSwitch x:Name="PinUpdatesToggle" Header="Pin apps with updates to the top" Toggled="PinUpdatesToggle_Toggled"/>
                 <ToggleSwitch x:Name="BuryNonInstalledToggle" Header="Move apps not yet installed to the bottom" Toggled="BuryNonInstalledToggle_Toggled"/>

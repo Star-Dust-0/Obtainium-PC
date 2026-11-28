@@ -131,6 +131,7 @@ namespace ObtainiumPC.Pages
             var mi = Array.IndexOf(MinAgeOptions, s.MinimumUpdateAgeDays);
             MinAgeCombo.SelectedIndex = mi >= 0 ? mi : 0;
 
+            SidePaneToggle.IsOn = s.ShowSidePane;
             TrayToggle.IsOn = s.TrayIcon;
             CheckOnStartToggle.IsOn = s.CheckOnStart;
             SkipMeteredToggle.IsOn = s.SkipBackgroundChecksOnMeteredConnection;
@@ -243,6 +244,7 @@ namespace ObtainiumPC.Pages
         private void CheckUpdateOnDetailToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.CheckUpdateOnDetailPage = CheckUpdateOnDetailToggle.IsOn; Save(); }
         private void OnlyCheckInstalledToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.OnlyCheckInstalledOrTrackOnlyApps = OnlyCheckInstalledToggle.IsOn; Save(); }
         private void PrereleasesDefaultToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.IncludePrereleasesByDefault = PrereleasesDefaultToggle.IsOn; Save(); }
+        private void SidePaneToggle_Toggled(object sender, RoutedEventArgs e) { if (_loading) return; App.Settings.ShowSidePane = SidePaneToggle.IsOn; Save(); }
         private void HideTrackOnlyWarningToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.HideTrackOnlyWarning = HideTrackOnlyWarningToggle.IsOn; Save(); }
         private void ShowDowngradeErrorToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.ShowAppDowngradeError = ShowDowngradeErrorToggle.IsOn; Save(); }
         private void SkipBulkConfirmToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.SkipBulkUpdateConfirmation = SkipBulkConfirmToggle.IsOn; Save(); }

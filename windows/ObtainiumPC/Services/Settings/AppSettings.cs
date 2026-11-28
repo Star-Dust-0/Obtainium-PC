@@ -36,6 +36,7 @@ public sealed class AppSettings
     // lib/providers/settings_provider.dart allowAddingAppsWithoutCheck (default false)
     public bool AllowAddingAppsWithoutCheck { get; set; }
     // Upstream appListDensity: standard / compact / dense (stored as name).
+    public bool ShowSidePane { get; set; }
     public string ListDensity { get; set; } = "standard";
     // lib/providers/settings_provider.dart autoExportOnChanges / autoExportFileName
     public bool AutoExportOnChanges { get; set; }
