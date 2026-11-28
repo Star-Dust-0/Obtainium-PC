@@ -122,6 +122,7 @@ namespace ObtainiumPC.Pages
         {
             this.InitializeComponent();
             Loaded += (_, _) => Services.Localization.Localizer.Apply(this);
+            SyncLayoutItems();
             // Removing or changing an app in the detail pane refreshes the list beside it.
             DetailFrame.Navigated += (_, _) => { if (_wide) ReloadRows(); };
         }
@@ -824,28 +825,61 @@ namespace ObtainiumPC.Pages
             ExitSelection();
         }
 
-        // Wide windows: master (list) + detail pane side by side, like Task Scheduler Studio.
-        // Narrow windows keep the single-pane flow (navigate to the detail page and back).
-        private const double WideMinWidth = 800;
+        // Optional split view (Settings > "Show a side pane"): list + detail side by side.
+        // Default is the single-pane flow: stacked list, clicking an app opens its page.
+        // Layout never changes inside SizeChanged except through hysteresis, and the
+        // detail frame is only navigated when the mode actually flips.
+        private const double WideEnterWidth = 860;
+        private const double WideLeaveWidth = 800;
         private bool _wide;
 
-        private void SplitRoot_SizeChanged(object sender, SizeChangedEventArgs e)
+        private void SyncLayoutItems()
         {
-            var wide = e.NewSize.Width >= WideMinWidth;
+            LayoutSingleItem.IsChecked = !App.Settings.ShowSidePane;
+            LayoutSplitItem.IsChecked = App.Settings.ShowSidePane;
+        }
+
+        private void SetSidePane(bool on)
+        {
+            if (App.Settings.ShowSidePane != on)
+            {
+                App.Settings.ShowSidePane = on;
+                App.Settings.Save();
+            }
+            SyncLayoutItems();
+            ApplySplit(SplitRoot.ActualWidth);
+        }
+
+        private void LayoutSingle_Click(object sender, RoutedEventArgs e) => SetSidePane(false);
+        private void LayoutSplit_Click(object sender, RoutedEventArgs e) => SetSidePane(true);
+
+        public void RefreshSidePaneMode() => ApplySplit(SplitRoot.ActualWidth);
+
+        private void SplitRoot_SizeChanged(object sender, SizeChangedEventArgs e) => ApplySplit(e.NewSize.Width);
+
+        private void ApplySplit(double width)
+        {
+            var enabled = App.Settings.ShowSidePane;
+            var wide = enabled && (_wide ? width >= WideLeaveWidth : width >= WideEnterWidth);
+            if (wide == _wide) return;
+            _wide = wide;
             if (wide)
             {
-                MasterColumn.Width = new GridLength(Math.Clamp(e.NewSize.Width * 0.45, 400, 500));
-                DetailColumn.Width = new GridLength(1, GridUnitType.Star);
+                MasterColumn.MinWidth = 380;
+                MasterColumn.MaxWidth = 520;
+                MasterColumn.Width = new GridLength(4, GridUnitType.Star);
+                DetailColumn.Width = new GridLength(6, GridUnitType.Star);
+                DetailFrame.Visibility = Visibility.Visible;
+                if (DetailFrame.Content == null) DetailFrame.Navigate(typeof(EmptyDetailPage));
             }
             else
             {
+                MasterColumn.MinWidth = 0;
+                MasterColumn.MaxWidth = double.PositiveInfinity;
                 MasterColumn.Width = new GridLength(1, GridUnitType.Star);
                 DetailColumn.Width = new GridLength(0);
+                DetailFrame.Visibility = Visibility.Collapsed;
             }
-            if (wide == _wide && DetailFrame.Content != null) return;
-            _wide = wide;
-            DetailFrame.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-            if (wide && DetailFrame.Content == null) DetailFrame.Navigate(typeof(EmptyDetailPage));
         }
 
         private void AppsList_ItemClick(object sender, ItemClickEventArgs e)
