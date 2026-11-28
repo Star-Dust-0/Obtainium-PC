@@ -147,7 +147,7 @@ jobs:
             SetSize $win 1280 740; Start-Sleep 2
             # Open an app
             $row = Find $win 'SeedApp-3-LongName'
-            if ($row -eq $null) { $problems += "$tag: seeded row not found"; }
+            if ($row -eq $null) { $problems += "${tag}: seeded row not found"; }
             else {
               Click $row; Start-Sleep 3; Alive $p "$tag open app" $win
               Shot $win "$tag-10-after-click-app"
@@ -158,7 +158,7 @@ jobs:
             # Layout dropdown
             $nav = Find $win 'Apps'; if ($nav) { Click $nav; Start-Sleep 2 }
             $btn = Find $win 'View layout'
-            if ($btn -eq $null) { $problems += "$tag: View layout button not found" }
+            if ($btn -eq $null) { $problems += "${tag}: View layout button not found" }
             else {
               Click $btn; Start-Sleep 1; Shot $win "$tag-20-layout-menu"
               $item = Find $root 'List and side pane'
