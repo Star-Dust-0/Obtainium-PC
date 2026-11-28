@@ -64,7 +64,7 @@
                 <FontIcon Glyph="&#xE72C;" FontSize="14"/>
             </Button>
             <ProgressRing Grid.Column="2" x:Name="BusyRing" IsActive="False" Width="18" Height="18" VerticalAlignment="Center"/>
-            <DropDownButton Grid.Column="3" x:Name="SidePaneButton" ToolTipService.ToolTip="View layout" VerticalAlignment="Center">
+            <DropDownButton Grid.Column="3" x:Name="SidePaneButton" AutomationProperties.Name="View layout" ToolTipService.ToolTip="View layout" VerticalAlignment="Center">
                 <DropDownButton.Content>
                     <FontIcon Glyph="&#xE89F;" FontSize="14"/>
                 </DropDownButton.Content>

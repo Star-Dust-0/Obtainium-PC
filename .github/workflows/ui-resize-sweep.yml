@@ -1,0 +1,189 @@
+name: UI resize sweep (manual)
+
+# MANUAL ONLY. Downloads the ObtainiumPC-win-x64 artifact of an existing
+# "Build Windows (Obtainium-PC)" run (no rebuild), seeds ~20 apps, resizes the
+# main window across many widths/heights (default single-pane layout and the
+# optional side pane), runs a rapid continuous-resize stress, and fails if the
+# app exits or the Select / View layout buttons leave the window.
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: 'Build Windows run id whose artifact to test'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sweep:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.artifact_run_id }}
+    steps:
+      - name: Download artifact
+        shell: pwsh
+        run: |
+          gh run view $env:RUN_ID -R $env:REPO --json status,conclusion,headSha,headBranch | Tee-Object -Variable info
+          gh run download $env:RUN_ID -R $env:REPO -n ObtainiumPC-win-x64 -D artifact
+          Get-ChildItem artifact -Filter ObtainiumPC.exe | Select-Object FullName, Length
+      - name: Enable crash dumps
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\dumps | Out-Null
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\ObtainiumPC.exe'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty $k -Name DumpFolder -Value 'C:\dumps' -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty $k -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+      - name: Sweep
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class W { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, int e); }'
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $exe = (Resolve-Path 'artifact\ObtainiumPC.exe').Path
+          $dir = Join-Path $env:LOCALAPPDATA 'ObtainiumPC'
+          $UIA = [System.Windows.Automation.AutomationElement]
+          $root = $UIA::RootElement
+          $script:log = @()
+          function Note($m) { $script:log += $m; $m }
+
+          function Seed($sidePane) {
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $apps = @()
+            1..20 | ForEach-Object {
+              $apps += @{ id = "seed-$_"; url = "https://github.com/seed-author-$_/some-long-repository-name-$_"
+                author = "seed-author-$_"; name = "SeedApp-$_-LongName"
+                apkUrls = '[]'; otherAssetUrls = '[]'; preferredApkIndex = 0
+                additionalSettings = '{}'; categories = @(); pinned = $false; disabled = $false
+                installedVersion = '1.0.0' }
+            }
+            ConvertTo-Json -InputObject $apps -Depth 6 | Set-Content (Join-Path $dir 'apps.json')
+            $s = @{ FirstRunHandled = $true; UpdateIntervalMinutes = 360; CheckOnStart = $false; NotifyUpdates = $false; ShowSidePane = $sidePane }
+            ($s | ConvertTo-Json) | Set-Content (Join-Path $dir 'settings.json')
+          }
+          function Shot($win, $name) {
+            $r = $win.Current.BoundingRectangle
+            $w=[int]$r.Width; $h=[int]$r.Height
+            if ($w -lt 50 -or $h -lt 50) { return }
+            $bmp = New-Object System.Drawing.Bitmap $w,$h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen((New-Object System.Drawing.Point ([int]$r.X),([int]$r.Y)),[System.Drawing.Point]::Empty,(New-Object System.Drawing.Size $w,$h))
+            $bmp.Save("shots\$name.png"); $g.Dispose(); $bmp.Dispose()
+          }
+          function Alive($p, $what, $win) {
+            $p.Refresh()
+            if ($p.HasExited) { throw "CRASH: app exited ($what), exit code $($p.ExitCode)" }
+          }
+          function Find($win, $name) {
+            $c = New-Object System.Windows.Automation.PropertyCondition($UIA::NameProperty, $name)
+            foreach ($m in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $c)) {
+              $r = $m.Current.BoundingRectangle
+              if (-not [double]::IsInfinity($r.X) -and $r.Width -gt 0) { return $m }
+            }
+            return $null
+          }
+          function Inside($win, $name, $tag) {
+            $el = Find $win $name
+            if ($el -eq $null) { return "MISSING $name" }
+            $r = $el.Current.BoundingRectangle; $w = $win.Current.BoundingRectangle
+            if ($r.X -lt $w.X -or ($r.X + $r.Width) -gt ($w.X + $w.Width) -or ($r.Y + $r.Height) -gt ($w.Y + $w.Height)) { return "CLIPPED $name" }
+            return $null
+          }
+          function Click($el) {
+            $r = $el.Current.BoundingRectangle
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2))
+            Start-Sleep -Milliseconds 300
+            [W]::mouse_event(0x02,0,0,0,0); [W]::mouse_event(0x04,0,0,0,0)
+          }
+          function Launch() {
+            $p = Start-Process $exe -PassThru
+            Start-Sleep 12
+            Alive $p 'launch'
+            $cond = New-Object System.Windows.Automation.PropertyCondition($UIA::ProcessIdProperty, $p.Id)
+            $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
+            if ($win -eq $null) { throw 'main window not found' }
+            return @($p, $win)
+          }
+          function SetSize($win, $w, $h) {
+            [W]::SetWindowPos([IntPtr]$win.Current.NativeWindowHandle, [IntPtr]::Zero, 20, 20, $w, $h, 0x4) | Out-Null
+          }
+          $problems = @()
+          $sizes = @(@(1500,900),@(1280,740),@(1100,700),@(1010,700),@(1000,700),@(900,650),@(880,650),@(861,650),@(860,650),@(859,650),@(820,600),@(800,600),@(799,600),@(780,600),@(700,560),@(600,500),@(520,420),@(500,400))
+
+          foreach ($mode in @($false, $true)) {
+            $tag = if ($mode) { 'split' } else { 'single' }
+            Get-Process ObtainiumPC -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+            Seed $mode
+            $pw = Launch; $p = $pw[0]; $win = $pw[1]
+            Note "== mode $tag launched"
+            Shot $win "$tag-00-initial"
+            foreach ($sz in $sizes) {
+              SetSize $win $sz[0] $sz[1]
+              Start-Sleep -Milliseconds 1500
+              Alive $p "$tag $($sz[0])x$($sz[1])" $win
+              foreach ($n in @('Select','View layout')) {
+                $res = Inside $win $n $tag
+                if ($res) { $problems += "$tag $($sz[0])x$($sz[1]): $res" }
+              }
+              Shot $win ("{0}-{1}x{2}" -f $tag,$sz[0],$sz[1])
+              Note "$tag $($sz[0])x$($sz[1]) ok"
+            }
+            # Rapid continuous resize (drag-like), crossing both thresholds and the nav-pane breakpoint.
+            foreach ($round in 1..4) {
+              foreach ($w in (500..1500 | Where-Object { $_ % 9 -eq 0 })) { SetSize $win $w 700; Start-Sleep -Milliseconds 12 }
+              foreach ($w in (1500..500 | Where-Object { $_ % 9 -eq 0 })) { SetSize $win $w 700; Start-Sleep -Milliseconds 12 }
+              Alive $p "$tag rapid resize round $round" $win
+            }
+            # Hysteresis band wobble around 800/860.
+            foreach ($i in 1..120) { SetSize $win (780 + ($i % 2) * 100) 650; Start-Sleep -Milliseconds 25 }
+            Alive $p "$tag wobble" $win
+            Note "$tag rapid + wobble ok"
+            SetSize $win 1280 740; Start-Sleep 2
+            # Open an app
+            $row = Find $win 'SeedApp-3-LongName'
+            if ($row -eq $null) { $problems += "$tag: seeded row not found"; }
+            else {
+              Click $row; Start-Sleep 3; Alive $p "$tag open app" $win
+              Shot $win "$tag-10-after-click-app"
+              $opt = Find $win 'Options'
+              Note "$tag after click: detail marker 'Options' found=$($opt -ne $null)"
+              foreach ($sz in @(@(900,650),@(600,500),@(1280,740))) { SetSize $win $sz[0] $sz[1]; Start-Sleep -Milliseconds 1200; Alive $p "$tag detail resize" $win; Shot $win ("{0}-11-detail-{1}x{2}" -f $tag,$sz[0],$sz[1]) }
+            }
+            # Layout dropdown
+            $nav = Find $win 'Apps'; if ($nav) { Click $nav; Start-Sleep 2 }
+            $btn = Find $win 'View layout'
+            if ($btn -eq $null) { $problems += "$tag: View layout button not found" }
+            else {
+              Click $btn; Start-Sleep 1; Shot $win "$tag-20-layout-menu"
+              $item = Find $root 'List and side pane'
+              if ($item -eq $null) { $item = Find $win 'List and side pane' }
+              Note "$tag layout menu item found=$($item -ne $null)"
+              if ($item -ne $null) { Click $item; Start-Sleep 2; Alive $p "$tag layout switch" $win; Shot $win "$tag-21-after-switch-split" }
+              $btn = Find $win 'View layout'; if ($btn) { Click $btn; Start-Sleep 1; $it2 = Find $root 'List only'; if ($it2) { Click $it2; Start-Sleep 2 }; Alive $p "$tag layout back" $win; Shot $win "$tag-22-after-switch-single" }
+            }
+            Get-Process ObtainiumPC -ErrorAction SilentlyContinue | Stop-Process -Force
+          }
+          $script:log | Out-File shots\log.txt
+          $problems | Out-File shots\problems.txt
+          if ($problems.Count -gt 0) { "PROBLEMS:"; $problems; throw "layout problems found: $($problems.Count)" }
+          'ALL SIZES OK, NO CRASH'
+      - name: Crash evidence
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Get-ChildItem C:\dumps -ErrorAction SilentlyContinue | Select-Object Name, Length | Out-File shots\dumps.txt
+          try { Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 5 | Select-Object TimeCreated, Message | Out-File shots\app-crash-events.txt } catch { 'no crash events' | Out-File shots\app-crash-events.txt }
+          $logs = Join-Path $env:LOCALAPPDATA 'ObtainiumPC\logs.jsonl'
+          if (Test-Path $logs) { Get-Content $logs -Tail 80 | Out-File shots\app-logs.txt }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-resize-sweep-shots
+          path: shots/
