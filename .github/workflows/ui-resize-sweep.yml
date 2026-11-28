@@ -146,13 +146,17 @@ jobs:
             Note "$tag rapid + wobble ok"
             SetSize $win 1280 740; Start-Sleep 2
             # Open an app
-            $row = Find $win 'SeedApp-3-LongName'
+            $row = $null
+            foreach ($el in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+              $nm = $el.Current.Name; $br = $el.Current.BoundingRectangle
+              if ($nm -and $nm -like '*SeedApp-3-LongName*' -and -not [double]::IsInfinity($br.X) -and $br.Width -gt 10) { $row = $el; Note "${tag}: row element '$nm' type $($el.Current.ControlType.ProgrammaticName)"; break }
+            }
             if ($row -eq $null) { $problems += "${tag}: seeded row not found"; }
             else {
               Click $row; Start-Sleep 3; Alive $p "$tag open app" $win
               Shot $win "$tag-10-after-click-app"
-              $opt = Find $win 'Options'
-              Note "$tag after click: detail marker 'Options' found=$($opt -ne $null)"
+              $names = @(); foreach ($el in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $n = $el.Current.Name; if ($n) { $names += $n }; if ($names.Count -ge 60) { break } }
+              Note "${tag} after click UIA names: $($names -join ' | ')"
               foreach ($sz in @(@(900,650),@(600,500),@(1280,740))) { SetSize $win $sz[0] $sz[1]; Start-Sleep -Milliseconds 1200; Alive $p "$tag detail resize" $win; Shot $win ("{0}-11-detail-{1}x{2}" -f $tag,$sz[0],$sz[1]) }
             }
             # Layout dropdown
