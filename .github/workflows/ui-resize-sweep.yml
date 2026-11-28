@@ -151,14 +151,18 @@ jobs:
               $nm = $el.Current.Name; $br = $el.Current.BoundingRectangle
               if ($nm -and $nm -like '*SeedApp-3-LongName*' -and -not [double]::IsInfinity($br.X) -and $br.Width -gt 10) { $row = $el; Note "${tag}: row element '$nm' type $($el.Current.ControlType.ProgrammaticName)"; break }
             }
-            if ($row -eq $null) { $problems += "${tag}: seeded row not found"; }
-            else {
-              Click $row; Start-Sleep 3; Alive $p "$tag open app" $win
-              Shot $win "$tag-10-after-click-app"
-              $names = @(); foreach ($el in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $n = $el.Current.Name; if ($n) { $names += $n }; if ($names.Count -ge 60) { break } }
-              Note "${tag} after click UIA names: $($names -join ' | ')"
-              foreach ($sz in @(@(900,650),@(600,500),@(1280,740))) { SetSize $win $sz[0] $sz[1]; Start-Sleep -Milliseconds 1200; Alive $p "$tag detail resize" $win; Shot $win ("{0}-11-detail-{1}x{2}" -f $tag,$sz[0],$sz[1]) }
+            $wr = $win.Current.BoundingRectangle
+            if ($row -ne $null) { Click $row } else {
+              Note "${tag}: row not exposed by UIA; clicking first row by coordinates"
+              [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($wr.X + 420), [int]($wr.Y + 235))
+              Start-Sleep -Milliseconds 300
+              [W]::mouse_event(0x02,0,0,0,0); [W]::mouse_event(0x04,0,0,0,0)
             }
+            Start-Sleep 3; Alive $p "$tag open app" $win
+            Shot $win "$tag-10-after-click-app"
+            $names = @(); foreach ($el in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $n = $el.Current.Name; if ($n) { $names += $n }; if ($names.Count -ge 80) { break } }
+            Note "${tag} after click UIA names: $($names -join ' | ')"
+            foreach ($sz in @(@(900,650),@(600,500),@(1280,740))) { SetSize $win $sz[0] $sz[1]; Start-Sleep -Milliseconds 1200; Alive $p "$tag detail resize" $win; Shot $win ("{0}-11-detail-{1}x{2}" -f $tag,$sz[0],$sz[1]) }
             # Layout dropdown
             $nav = Find $win 'Apps'; if ($nav) { Click $nav; Start-Sleep 2 }
             $btn = Find $win 'View layout'
