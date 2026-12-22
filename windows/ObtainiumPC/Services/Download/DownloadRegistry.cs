@@ -60,15 +60,16 @@ public sealed class DownloadEntry
         Changed?.Invoke();
     }
 
-    internal void Report(long received, long? total)
+    internal bool Report(long received, long? total)
     {
         // A report queued earlier can be delivered after the final one: never move backwards.
-        lock (this) { if (received < _received) return; _received = received; _total = total; }
+        lock (this) { if (received < _received) return false; _received = received; _total = total; }
         // Progress arrives per 80 KB read; the UI needs a few updates per second.
         var now = Environment.TickCount64;
-        if (now - Interlocked.Read(ref _lastRaiseTicks) < 150) return;
+        if (now - Interlocked.Read(ref _lastRaiseTicks) < 150) return false;
         Interlocked.Exchange(ref _lastRaiseTicks, now);
         Changed?.Invoke();
+        return true;
     }
 
     /// The last progress report of a transfer. Unlike Report it always raises Changed: the 150 ms throttle
@@ -147,7 +148,8 @@ public static class DownloadRegistry
         lock (Gate) return Active.TryGetValue(appId, out var e) ? e : null;
     }
 
-    public static void Report(DownloadEntry? entry, long received, long? total) => entry?.Report(received, total);
+    /// Returns true when the report passed the per-entry throttle (the caller may then update the UI).
+    public static bool Report(DownloadEntry? entry, long received, long? total) => entry?.Report(received, total) ?? false;
 
     /// Ends the job with a final state; it moves to the finished list.
     public static void End(DownloadEntry? entry, DownloadState state = DownloadState.Saved, string? message = null)

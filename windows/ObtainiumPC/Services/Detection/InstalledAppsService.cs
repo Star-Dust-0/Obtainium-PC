@@ -186,6 +186,20 @@ public static class InstalledAppsService
         return !shorter.EndsWith("plus") && longer.StartsWith(shorter + "plus");
     }
 
+    /// Path.GetFileName throws on a malformed registry value (illegal characters). One bad
+    /// Uninstall entry must not abort the whole installed-apps scan.
+    internal static string SafeFileName(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        try { return Path.GetFileName(path); } catch (ArgumentException) { return ""; }
+    }
+
+    internal static string SafeFileNameWithoutExtension(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        try { return Path.GetFileNameWithoutExtension(path); } catch (ArgumentException) { return ""; }
+    }
+
     public static MatchResult? FindMatch(string appName, string? publisherHint = null, IReadOnlyList<InstalledAppInfo>? installed = null)
     {
         installed ??= ListInstalledApps();
@@ -217,8 +231,8 @@ public static class InstalledAppsService
         {
             var byIdentity = installed.Where(a =>
                 (a.KeyName != null && Normalize(a.KeyName) == needle)
-                || (!string.IsNullOrWhiteSpace(a.InstallLocation) && Normalize(Path.GetFileName(a.InstallLocation.TrimEnd('\\', '/'))) == needle)
-                || (!string.IsNullOrWhiteSpace(a.DisplayIcon) && Normalize(Path.GetFileNameWithoutExtension(a.DisplayIcon.Split(',')[0].Trim('"'))) == needle)).ToList();
+                || (!string.IsNullOrWhiteSpace(a.InstallLocation) && Normalize(SafeFileName(a.InstallLocation!.TrimEnd('\\', '/'))) == needle)
+                || (!string.IsNullOrWhiteSpace(a.DisplayIcon) && Normalize(SafeFileNameWithoutExtension(a.DisplayIcon!.Split(',')[0].Trim('"'))) == needle)).ToList();
             var idMatch = Disambiguate(byIdentity);
             if (idMatch != null) return new MatchResult(idMatch, MatchConfidence.Strong);
         }

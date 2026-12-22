@@ -36,7 +36,7 @@ namespace ObtainiumPC.Pages
             base.OnNavigatedTo(e);
             await App.InitAsync();
             var id = e.Parameter as string;
-            _app = App.TrackedApps.FirstOrDefault(a => a.Id == id);
+            _app = App.SnapshotApps().FirstOrDefault(a => a.Id == id);
             if (_app == null) { Frame.GoBack(); return; }
             TitleText.Text = _app.FinalName + " options";
             BuildForm();

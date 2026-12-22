@@ -49,7 +49,7 @@ namespace ObtainiumPC.Pages
             Services.Updates.BackgroundUpdateService.Instance.AppsUpdated += OnAppsUpdatedElsewhere;
             await App.InitAsync();
             var id = e.Parameter as string;
-            _app = App.TrackedApps.FirstOrDefault(a => a.Id == id);
+            _app = App.SnapshotApps().FirstOrDefault(a => a.Id == id);
             if (_app == null)
             {
                 LeaveDetail();
@@ -358,7 +358,7 @@ namespace ObtainiumPC.Pages
         private void OnAppsUpdatedElsewhere(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
         {
             if (_isUnloaded || _app == null) return;
-            var fresh = App.TrackedApps.FirstOrDefault(a => a.Id == _app.Id);
+            var fresh = App.SnapshotApps().FirstOrDefault(a => a.Id == _app.Id);
             if (fresh == null) return;
             _app = fresh;
             Render();

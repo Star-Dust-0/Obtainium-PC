@@ -126,11 +126,12 @@ namespace ObtainiumPC.Pages
             Unloaded += (_, _) =>
             {
                 Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdated;
+                _searchDebounce?.Stop();
                 DetachDetailPane();
             };
             SyncLayoutItems();
-            // Removing or changing an app in the detail pane refreshes the list beside it.
-            DetailFrame.Navigated += (_, _) => { if (_wide) ReloadRows(); };
+            // No DetailFrame.Navigated -> ReloadRows here: every click in the split view rebuilt the
+            // whole list, losing the scroll position. A real change raises AppsUpdated instead.
         }
 
         private bool _navigatedAway;
@@ -209,7 +210,8 @@ namespace ObtainiumPC.Pages
             var filtered = new List<AppRow>();
             // lib/components/app_list_tile.dart AppListBuilder.sort via Settings
             // (sortColumn/sortOrder).
-            var sorted = Services.Store.AppSort.Sort(App.TrackedApps.ToList(),
+            // Snapshot: an update check can add or replace entries on another thread mid-render.
+            var sorted = Services.Store.AppSort.Sort(App.SnapshotApps(),
                 App.Settings.SortColumn, App.Settings.SortOrder);
             // lib/components/app_list_tile.dart AppListBuilder.reorder
             sorted = Services.Store.AppSort.Reorder(sorted,
@@ -306,7 +308,7 @@ namespace ObtainiumPC.Pages
                 }
             }
             EmptyState.Visibility = Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            var total = App.TrackedApps.Count;
+            var total = App.SnapshotApps().Count;
             // Classify every visible app: failed, never-checked, unknown-version,
             // track-only and disabled rows are named or keep the summary neutral;
             // only rows that are checked-current AND installed can create an
@@ -324,10 +326,27 @@ namespace ObtainiumPC.Pages
             SubtitleText.Text = Services.Updates.AppsSummaryText.Format(total, updates, failedChecks, notCheckedYet, unknownVersion, claimUpToDate, Services.Localization.Loc.T);
         }
 
+        private Microsoft.UI.Dispatching.DispatcherQueueTimer? _searchDebounce;
+
+        /// Typing rebuilt the list per keystroke (a source lookup and a full re-bind per character).
         private void SearchBox_TextChanged(object sender, AutoSuggestBoxTextChangedEventArgs e)
         {
             if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-            ReloadRows();
+            _searchDebounce ??= DispatcherQueue.CreateTimer();
+            _searchDebounce.Interval = TimeSpan.FromMilliseconds(175);
+            _searchDebounce.IsRepeating = false;
+            _searchDebounce.Tick -= OnSearchDebounceTick;
+            _searchDebounce.Tick += OnSearchDebounceTick;
+            _searchDebounce.Stop();
+            _searchDebounce.Start();
+        }
+
+        private void OnSearchDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+        {
+            sender.Stop();
+            if (_navigatedAway) return;
+            try { ReloadRows(); }
+            catch (Exception ex) { Services.Logging.AppLogger.Error("Search refresh failed", ex); }
         }
 
         private void FilterChanged(object sender, RoutedEventArgs e) => ReloadRows();
@@ -344,7 +363,7 @@ namespace ObtainiumPC.Pages
             var nonInstalledBox = new CheckBox { Content = Services.Localization.Loc.T("Non-installed apps"), IsChecked = _filter.IncludeNonInstalled };
             var catPanel = new StackPanel { Spacing = 4 };
             var catBoxes = new List<CheckBox>();
-            foreach (var c in App.TrackedApps.SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
+            foreach (var c in App.SnapshotApps().SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
             {
                 var cb = new CheckBox { Content = c, IsChecked = _filter.CategoryFilter.Contains(c) };
                 catBoxes.Add(cb);
@@ -410,7 +429,7 @@ namespace ObtainiumPC.Pages
             var keep = CategoryCombo.SelectedItem as string;
             CategoryCombo.Items.Clear();
             CategoryCombo.Items.Add(Services.Localization.Loc.T("All"));
-            foreach (var c in App.TrackedApps.SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
+            foreach (var c in App.SnapshotApps().SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
                 CategoryCombo.Items.Add(c);
             CategoryCombo.SelectedItem = keep != null && CategoryCombo.Items.Contains(keep) ? keep : Services.Localization.Loc.T("All");
             if (CategoryCombo.SelectedItem == null) CategoryCombo.SelectedIndex = 0;
@@ -690,7 +709,7 @@ namespace ObtainiumPC.Pages
         {
             var sel = SelectedApps();
             if (sel.Count == 0) return;
-            var all = App.TrackedApps.SelectMany(a => a.Categories).Distinct().OrderBy(c => c).ToList();
+            var all = App.SnapshotApps().SelectMany(a => a.Categories).Distinct().OrderBy(c => c).ToList();
             var preChecked = sel.SelectMany(a => a.Categories).ToHashSet();
             var panel = new StackPanel { Spacing = 6 };
             var boxes = new List<CheckBox>();

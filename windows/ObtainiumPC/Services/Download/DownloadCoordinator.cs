@@ -28,7 +28,7 @@ public static class DownloadCoordinator
         entry.Tag = app; entry.Asset = asset;
         var url = asset.Value;
         SourceCatalog.TryResolve(app.Url, App.Settings, out var source);
-        if (source != null) url = await source.AssetUrlPrefetchModifierAsync(url, app.Url, app.AdditionalSettings);
+        if (source != null) url = await source.AssetUrlPrefetchModifierAsync(url, app.Url, app.AdditionalSettings).ConfigureAwait(false);
         // The GitHub PAT is only attached to GitHub asset requests.
         var pat = IsGitHubHost(url) ? App.Settings.GitHubPersonalAccessToken : null;
         var headers = source?.GetDownloadRequestHeaders(url, app.Url, app.AdditionalSettings);
@@ -37,29 +37,31 @@ public static class DownloadCoordinator
         Func<string, Task> checksumCheck = async part =>
         {
             entry.SetPhase("Checking the file...");
-            await HoldPhaseForTest();
-            checksum = await DownloadService.VerifyAgainstReleaseChecksumAsync(part, asset.Key, app.AssetUrls.Concat(app.OtherAssetUrls));
+            await HoldPhaseForTest().ConfigureAwait(false);
+            checksum = await DownloadService.VerifyAgainstReleaseChecksumAsync(part, asset.Key, app.AssetUrls.Concat(app.OtherAssetUrls)).ConfigureAwait(false);
         };
-        var progress = new Progress<(long Received, long? Total)>(p =>
+        // Reports arrive on the download thread; the registry throttles to a few per second, and the
+        // page callback is only invoked for those (a Progress<> would post every chunk to the UI thread).
+        var progress = new DirectProgress<(long Received, long? Total)>(p =>
         {
-            DownloadRegistry.Report(entry, p.Received, p.Total);
-            ui?.Report(p);
+            if (DownloadRegistry.Report(entry, p.Received, p.Total)) ui?.Report(p);
         });
-        var path = await new DownloadService().DownloadAsync(url, asset.Key, progress, pat, headers, verifyBeforePromote: checksumCheck, subFolder: app.Id, ct: entry.Token);
+        var path = await new DownloadService().DownloadAsync(url, asset.Key, progress, pat, headers, verifyBeforePromote: checksumCheck, subFolder: app.Id, ct: entry.Token).ConfigureAwait(false);
         var finalSize = new FileInfo(path).Length;
         entry.ReportFinal(finalSize, finalSize);
         entry.SetPhase("Saving...");
-        await HoldPhaseForTest();
+        await HoldPhaseForTest().ConfigureAwait(false);
         Logging.AppLogger.Info($"Download {asset.Key} for {app.FinalName}: SHA-256 {(checksum == DownloadService.ChecksumStatus.Verified ? "verified against the release checksum" : "NOT verified (" + checksum + ")")}");
         app.RecordAssetSize(new FileInfo(path).Length, asset.Value);
         var saveClock = System.Diagnostics.Stopwatch.StartNew();
-        await App.SaveAppsAsync();
+        await App.SaveAppsAsync().ConfigureAwait(false);
         Logging.AppLogger.Info($"Download of {asset.Key}: apps saved in {saveClock.ElapsedMilliseconds} ms");
         if (BatchDownloadPlanner.ShouldLaunchInstaller(source?.SupportsInstall, asset.Key)) { entry.SetPhase("Opening the installer..."); await HoldPhaseForTest(); }
         return new DownloadResult(path, BatchDownloadPlanner.ShouldLaunchInstaller(source?.SupportsInstall, asset.Key), checksum, source,
             Extractable: BatchDownloadPlanner.ShouldExtractArchive(source?.SupportsInstall, asset.Key)
                 && AssetFilterService.HasNoInstallerAsset(app.AssetUrls.Concat(app.OtherAssetUrls).Select(a => a.Key))
-                && ZipExtractionService.Classify(path) == ZipExtractionService.ArchiveKind.PortableApp);
+                // Reading the archive header is file I/O: keep it off the UI thread.
+                && await Task.Run(() => ZipExtractionService.Classify(path)).ConfigureAwait(false) == ZipExtractionService.ArchiveKind.PortableApp);
     }
 
     /// Portable apps (.zip): extracts to "C:\Obtainium\<zip name>\" and records the release as installed.
@@ -67,12 +69,12 @@ public static class DownloadCoordinator
     public static async Task<ExtractionResult> ExtractAsync(TrackedApp app, DownloadEntry entry, string zipPath)
     {
         entry.SetPhase("Extracting...");
-        var result = await ZipExtractionService.ExtractAsync(zipPath, ct: entry.Token, ownerId: app.Id, folderName: app.FinalName);
+        var result = await ZipExtractionService.ExtractAsync(zipPath, ct: entry.Token, ownerId: app.Id, folderName: app.FinalName).ConfigureAwait(false);
         app.ExtractedPath = result.Folder;
         if (!string.IsNullOrEmpty(app.LatestVersion)) app.InstalledVersion = app.LatestVersion;
         app.InstalledVersionSource = "manual";
         app.OsMatchedName = null;
-        await App.SaveAppsAsync();
+        await App.SaveAppsAsync().ConfigureAwait(false);
         Updates.BackgroundUpdateService.Instance.NotifyAppsChanged();
         Logging.AppLogger.Info($"Extracted {Path.GetFileName(zipPath)} for {app.FinalName} to {result.Folder} ({result.FileCount} files)");
         return result;
@@ -96,7 +98,7 @@ public static class DownloadCoordinator
     /// installer exits (at most 30 minutes), then opens this one.
     public static async Task LaunchInstallerQueuedAsync(TrackedApp app, DownloadEntry entry, string path)
     {
-        await InstallerGate.WaitAsync();
+        await InstallerGate.WaitAsync().ConfigureAwait(false);
         try
         {
             var proc = DownloadService.OpenInstaller(path);
@@ -125,7 +127,7 @@ public static class DownloadCoordinator
         {
             while (DateTimeOffset.Now < deadline)
             {
-                await Task.Delay(TimeSpan.FromSeconds(4));
+                await Task.Delay(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 if (endedAt == null && proc != null)
                 {
                     try { if (proc.HasExited) { endedAt = DateTimeOffset.Now; exit = proc.ExitCode; } } catch { endedAt = DateTimeOffset.Now; }
@@ -149,7 +151,7 @@ public static class DownloadCoordinator
                     // release's own string so installed == latest exactly (the update button compares strings); writing the raw
                     // detected value here could overwrite a reconciled "v1.0.1" with "1.0.1" and re-enable Update (ui-smoke 40614475940).
                     app.InstalledVersion = !string.IsNullOrEmpty(expected) ? expected : detected;
-                    await App.SaveAppsAsync();
+                    await App.SaveAppsAsync().ConfigureAwait(false);
                     Updates.BackgroundUpdateService.Instance.NotifyAppsChanged();
                     entry.SetState(DownloadState.Installed, "version " + detected + " confirmed");
                     return;
@@ -182,11 +184,11 @@ public static class DownloadCoordinator
         var outcome = DownloadState.Failed; string? message = null;
         try
         {
-            var r = await FetchAsync(app, asset, entry);
+            var r = await FetchAsync(app, asset, entry).ConfigureAwait(false);
             if (r.Installable) { outcome = DownloadState.InstallerOpened; LaunchInstaller(app, entry, r.Path); }
             else if (r.Extractable)
             {
-                var ex = await ExtractAsync(app, entry, r.Path);
+                var ex = await ExtractAsync(app, entry, r.Path).ConfigureAwait(false);
                 outcome = DownloadState.Installed; message = "extracted to " + ex.Folder;
             }
             else outcome = DownloadState.Saved;

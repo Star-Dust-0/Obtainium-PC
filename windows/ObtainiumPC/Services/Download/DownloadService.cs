@@ -9,6 +9,18 @@ namespace ObtainiumPC.Services.Download;
 /// Installer launching is always interactive (the OS shows its own prompt);
 /// silent/unattended install modes are a separate, explicitly gated feature.
 /// </summary>
+/// <summary>
+/// Progress sink that runs the handler on the reporting (background) thread. <see cref="Progress{T}"/>
+/// captures the creating thread's SynchronizationContext and posts every report to it, so a download
+/// delivered 80 KB chunks to the UI thread; the registry's own 150 ms throttle then filtered them there.
+/// </summary>
+internal sealed class DirectProgress<T> : IProgress<T>
+{
+    private readonly Action<T> _handler;
+    public DirectProgress(Action<T> handler) => _handler = handler;
+    public void Report(T value) => _handler(value);
+}
+
 public sealed class DownloadService
 {
     // Process-wide clients (see ObtainiumHttp): the User-Agent is set once on the shared client.
@@ -58,11 +70,11 @@ public sealed class DownloadService
         {
             try
             {
-                return await DownloadOnceAsync(url, fileName, progress, personalAccessToken, extraHeaders, verifyBeforePromote, ct, subFolder);
+                return await DownloadOnceAsync(url, fileName, progress, personalAccessToken, extraHeaders, verifyBeforePromote, ct, subFolder).ConfigureAwait(false);
             }
             catch (Exception e) when (attempt < _retries && IsRetryable(e, ct))
             {
-                await Task.Delay(_retryDelay, ct);
+                await Task.Delay(_retryDelay, ct).ConfigureAwait(false);
             }
         }
     }
@@ -82,7 +94,7 @@ public sealed class DownloadService
         var dir = string.IsNullOrEmpty(subFolder) ? DownloadDir : Path.Combine(DownloadDir, Sanitize(subFolder));
         Directory.CreateDirectory(dir);
         var target = Path.Combine(dir, Sanitize(fileName));
-        using var res = await SendFollowingRedirectsAsync(HttpMethod.Get, url, personalAccessToken, extraHeaders, ct);
+        using var res = await SendFollowingRedirectsAsync(HttpMethod.Get, url, personalAccessToken, extraHeaders, ct).ConfigureAwait(false);
         res.EnsureSuccessStatusCode();
         var total = res.Content.Headers.ContentLength;
         // Release-asset API metadata (JSON) is never an installer.
@@ -101,27 +113,28 @@ public sealed class DownloadService
         long received = 0;
         try
         {
-            await using (var input = await res.Content.ReadAsStreamAsync(ct))
+            await using (var input = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
             await using (var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 var buffer = new byte[81920];
                 int read;
                 while ((read = await input.ReadAsync(buffer, ct)) > 0)
                 {
-                    await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     received += read;
                     progress?.Report((received, total));
                 }
-                await output.FlushAsync(ct);
+                await output.FlushAsync(ct).ConfigureAwait(false);
             }
-            VerifyDownloaded(part, fileName, received, total);
+            // Hashing, PE checks and the final move are CPU/disk work: never on the UI thread.
+            await Task.Run(() => VerifyDownloaded(part, fileName, received, total), ct).ConfigureAwait(false);
             // e.g. the release SHA-256 check: runs on the .part file, so a wrong-hash
             // download is discarded before it can replace an earlier good installer.
             var phaseClock = System.Diagnostics.Stopwatch.StartNew();
-            if (verifyBeforePromote != null) await verifyBeforePromote(part);
+            if (verifyBeforePromote != null) await verifyBeforePromote(part).ConfigureAwait(false);
             var checkedMs = phaseClock.ElapsedMilliseconds;
             phaseClock.Restart();
-            File.Move(part, target, overwrite: true);
+            await Task.Run(() => File.Move(part, target, overwrite: true), ct).ConfigureAwait(false);
             Logging.AppLogger.Info($"Download {fileName}: checked in {checkedMs} ms, moved into place in {phaseClock.ElapsedMilliseconds} ms");
         }
         catch
@@ -145,7 +158,7 @@ public sealed class DownloadService
         {
             try
             {
-                using var res = await SendFollowingRedirectsAsync(method, url, personalAccessToken, extraHeaders, ct);
+                using var res = await SendFollowingRedirectsAsync(method, url, personalAccessToken, extraHeaders, ct).ConfigureAwait(false);
                 if (!res.IsSuccessStatusCode) continue;
                 var len = res.Content.Headers.ContentLength;
                 if (len is > 0) return len;
@@ -173,7 +186,7 @@ public sealed class DownloadService
             var headers = string.Equals(currentUri.Host, originalHost, StringComparison.OrdinalIgnoreCase) ? extraHeaders : null;
             using var req = BuildRequest(current, token, headers);
             req.Method = method;
-            var res = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            var res = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             var code = (int)res.StatusCode;
             if (code is 301 or 302 or 303 or 307 or 308 && res.Headers.Location is { } loc)
             {
@@ -225,9 +238,9 @@ public sealed class DownloadService
         try
         {
             using var req = BuildRequest(url, null, null);
-            using var res = await Http.SendAsync(req, ct);
+            using var res = await Http.SendAsync(req, ct).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode) return null;
-            return await res.Content.ReadAsStringAsync(ct);
+            return await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         }
         catch { return null; }
     }
@@ -244,11 +257,12 @@ public sealed class DownloadService
         var ordered = sums.OrderByDescending(a => a.Key.StartsWith(fileName, StringComparison.OrdinalIgnoreCase)).ToList();
         foreach (var sum in ordered)
         {
-            var text = await fetchText(sum.Value, ct);
+            var text = await fetchText(sum.Value, ct).ConfigureAwait(false);
             if (text == null) continue; // unavailable: cannot verify with this file
             anyFetched = true;
             if (ExpectedSha256(text, fileName, sum.Key) == null) continue; // does not list this file
-            if (ChecksumMismatch(path, fileName, text, sum.Key))
+            var mismatch = await Task.Run(() => ChecksumMismatch(path, fileName, text, sum.Key), ct).ConfigureAwait(false);
+            if (mismatch)
             {
                 TryDelete(path);
                 throw new InvalidDataException("The downloaded file does not match the published SHA-256 checksum.");

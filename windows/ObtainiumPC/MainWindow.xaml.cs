@@ -126,6 +126,8 @@ namespace ObtainiumPC
             await App.InitAsync();
             // The saved language is only known after InitAsync; re-apply now.
             ApplyLocalization();
+            // The store has been read by now (XamlRoot is valid: the window is activating).
+            ShowStorageProblemIfAny();
             // Apply the saved theme: SettingsPage only sets RequestedTheme when
             // the user changes the combo, so without this a saved "dark" came
             // back light after every restart.
@@ -216,23 +218,27 @@ namespace ObtainiumPC
         private void NavView_Loaded(object sender, RoutedEventArgs e)
         {
             NavView.SelectedItem = NavView.MenuItems[0];
-            if (App.StorageProblem() is { } problem)
+        }
+
+        /// Shown once the store has actually been read (after InitAsync). The old check ran in
+        /// NavView_Loaded, which can fire before the load finished and then reported nothing.
+        private void ShowStorageProblemIfAny()
+        {
+            if (App.StorageProblem() is not { } problem) return;
+            _ = DispatcherQueue.TryEnqueue(async () =>
             {
-                _ = DispatcherQueue.TryEnqueue(async () =>
+                try
                 {
-                    try
+                    await new ThemedContentDialog
                     {
-                        await new ThemedContentDialog
-                        {
-                            Title = Services.Localization.Loc.T("Stored data could not be read"),
-                            Content = new Microsoft.UI.Xaml.Controls.TextBlock { Text = problem, TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap },
-                            CloseButtonText = Services.Localization.Loc.T("OK"),
-                            XamlRoot = RootGrid.XamlRoot,
-                        }.ShowAsync();
-                    }
-                    catch (Exception ex) { Services.Logging.AppLogger.Warn("Storage-problem dialog failed", ex); }
-                });
-            }
+                        Title = Services.Localization.Loc.T("Stored data could not be read"),
+                        Content = new Microsoft.UI.Xaml.Controls.TextBlock { Text = problem, TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap },
+                        CloseButtonText = Services.Localization.Loc.T("OK"),
+                        XamlRoot = RootGrid.XamlRoot,
+                    }.ShowAsync();
+                }
+                catch (Exception ex) { Services.Logging.AppLogger.Warn("Storage-problem dialog failed", ex); }
+            });
         }
 
         private static Type? TagToPage(string tag) => tag switch

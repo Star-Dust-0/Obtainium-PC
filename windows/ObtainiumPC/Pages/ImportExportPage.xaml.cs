@@ -136,7 +136,7 @@ namespace ObtainiumPC.Pages
             }
 
             // Review before adding: every repo starts checked, duplicates unchecked.
-            var existingUrls = App.TrackedApps.Select(a => a.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var existingUrls = App.SnapshotApps().Select(a => a.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var items = repos.Select(r =>
             {
                 var isDuplicate = existingUrls.Contains(r.Url);
