@@ -18,6 +18,10 @@ public sealed class AppSettings
     public bool HideDowngrades { get; set; }
     public int MinimumUpdateAgeDays { get; set; }
     public int UpdateIntervalMinutes { get; set; } = 360;
+
+    /// How many downloaded installers per app stay in the download folder. Keeping the previous
+    /// release makes a rollback possible; -1 keeps everything, 0 keeps only the newest.
+    public int KeepLastVersionsCount { get; set; } = 1;
     public bool CheckOnStart { get; set; } = true;
     // Register obtainium:// under HKCU\Software\Classes so Obtainium links
     // open in Obtainium-PC (upstream declares the scheme in its manifest).

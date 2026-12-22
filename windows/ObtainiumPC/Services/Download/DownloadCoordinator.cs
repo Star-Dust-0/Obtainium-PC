@@ -154,6 +154,7 @@ public static class DownloadCoordinator
                     await App.SaveAppsAsync().ConfigureAwait(false);
                     Updates.BackgroundUpdateService.Instance.NotifyAppsChanged();
                     entry.SetState(DownloadState.Installed, "version " + detected + " confirmed");
+                    PruneOldInstallers(app);
                     return;
                 }
                 // Installers that hand over to a child process exit early: allow a grace period after the exit.
@@ -165,6 +166,37 @@ public static class DownloadCoordinator
         catch (Exception ex) { Logging.AppLogger.Warn("install check failed", ex); }
         finally { if (disposeProcess) { try { proc?.Dispose(); } catch { } } }
         entry.SetState(DownloadState.InstallUnconfirmed, InstallCheck.UnconfirmedMessage(lastResult, lastDetected, exit, endedAt != null));
+    }
+
+    /// Retention: after a confirmed install, drop installers beyond the user's keep count.
+    private static void PruneOldInstallers(TrackedApp app)
+    {
+        try
+        {
+            var folder = Path.Combine(DownloadService.DownloadDir, DownloadService.Sanitize(app.Id));
+            var deleted = DownloadCacheService.Prune(folder, App.Settings.KeepLastVersionsCount);
+            if (deleted.Count > 0)
+                Logging.AppLogger.Info($"Retention: removed {deleted.Count} older installer(s) for {app.FinalName}");
+        }
+        catch (Exception ex) { Logging.AppLogger.Warn("Installer retention failed", ex); }
+    }
+
+    /// The retained installer a rollback would use, if any (older than the file this release needs).
+    public static RetainedInstaller? RollbackCandidate(TrackedApp app)
+    {
+        try
+        {
+            var folder = Path.Combine(DownloadService.DownloadDir, DownloadService.Sanitize(app.Id));
+            var current = app.AssetUrls.Count > 0 && app.PreferredAssetIndex >= 0 && app.PreferredAssetIndex < app.AssetUrls.Count
+                ? DownloadService.Sanitize(app.AssetUrls[app.PreferredAssetIndex].Key)
+                : null;
+            return DownloadCacheService.PreviousInstaller(DownloadCacheService.ListInstallers(folder), current);
+        }
+        catch (Exception ex)
+        {
+            Logging.AppLogger.Warn("Rollback candidate lookup failed", ex);
+            return null;
+        }
     }
 
     /// "Check again" on an unconfirmed job: a short fresh look at the installed version.

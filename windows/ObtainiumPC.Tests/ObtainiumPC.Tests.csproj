@@ -44,6 +44,7 @@
     <Compile Include="..\ObtainiumPC\Sources\SourceNames.cs" Link="Sources\SourceNames.cs" />
     <Compile Include="..\ObtainiumPC\Sources\SourceCatalog.cs" Link="Sources\SourceCatalog.cs" />
     <Compile Include="..\ObtainiumPC\Sources\AssetFilterService.cs" Link="Sources\AssetFilterService.cs" />
+    <Compile Include="..\ObtainiumPC\Sources\AssetScoringService.cs" Link="Sources\AssetScoringService.cs" />
     <Compile Include="..\ObtainiumPC\Sources\Forms\OptionForm.cs" Link="Sources\OptionForm.cs" />
     <Compile Include="..\ObtainiumPC\Sources\FDroid\FDroidSource.cs" Link="Sources\FDroidSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\FDroid\FDroidRepoSource.cs" Link="Sources\FDroidRepoSource.cs" />
@@ -79,6 +80,8 @@
     <Compile Include="..\ObtainiumPC\Sources\GitLab\GitLabSource.cs" Link="Sources\GitLabSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\Codeberg\CodebergSource.cs" Link="Sources\CodebergSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\GitHub\EtagCache.cs" Link="Sources\EtagCache.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Store\EtagStore.cs" Link="Services\EtagStore.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Download\DownloadCacheService.cs" Link="Services\DownloadCacheService.cs" />
     <Compile Include="..\ObtainiumPC\Sources\GitHub\GitHubSource.cs" Link="Sources\GitHubSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\CoolApk\CoolApkSource.cs" Link="Sources\CoolApkSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\ApkPure\ApkPureSource.cs" Link="Sources\ApkPureSource.cs" />

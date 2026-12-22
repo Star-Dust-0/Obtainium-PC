@@ -84,4 +84,20 @@ public sealed class EtagCache
     {
         lock (_gate) { _map.Clear(); _order.Clear(); }
     }
+
+    /// Most recently used first, for persistence.
+    public IReadOnlyList<(string Key, string ETag, string Body)> Snapshot()
+    {
+        lock (_gate) return _order.Select(e => (e.Key, e.ETag, e.Body)).ToList();
+    }
+
+    /// Fills the cache from a persisted snapshot, keeping the stored recency order and the capacity.
+    public void Load(IEnumerable<(string Key, string ETag, string Body)> items)
+    {
+        foreach (var (key, etag, body) in items)
+        {
+            if (string.IsNullOrEmpty(key)) continue;
+            Set(key, etag, body);
+        }
+    }
 }

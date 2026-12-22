@@ -447,6 +447,8 @@ namespace ObtainiumPC.Pages
             var picked = await PickAssetAsync(assets, index);
             if (picked < 0) return;
             var asset = assets[picked];
+            // Remember the variant (version-normalized) so the next release preselects it.
+            _app.PreferredAssetPattern = AssetScoringService.PatternFor(asset.Key);
             var entry = Services.Download.DownloadRegistry.TryBegin(_app.Id, asset.Key, _app.FinalName);
             if (entry == null)
             {

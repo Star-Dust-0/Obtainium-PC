@@ -34,6 +34,10 @@ public sealed class TrackedApp
     [JsonPropertyName("apkUrls")] public string AssetUrlsJson { get; set; } = "[]";
     [JsonPropertyName("otherAssetUrls")] public string OtherAssetUrlsJson { get; set; } = "[]";
     [JsonPropertyName("preferredApkIndex")] public int PreferredAssetIndex { get; set; }
+
+    /// The variant the user picked last time, version-normalized ("tool-*-win-x64.exe"), so the next
+    /// release preselects the same file instead of asking again. Null = never picked by hand.
+    [JsonPropertyName("preferredAssetPattern")] public string? PreferredAssetPattern { get; set; }
     [JsonPropertyName("additionalSettings")] public string AdditionalSettingsJson { get; set; } = "{}";
 
     [JsonPropertyName("lastUpdateCheck")] public long? LastUpdateCheckUs { get; set; }

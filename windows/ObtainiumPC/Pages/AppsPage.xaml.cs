@@ -496,6 +496,8 @@ namespace ObtainiumPC.Pages
                     results.Add(app.FinalName + ": skipped");
                     continue;
                 }
+                // Remember the variant (version-normalized) so the next release preselects it.
+                app.PreferredAssetPattern = Sources.AssetScoringService.PatternFor(assets[picked].Key);
                 picks.Add((app, assets[picked]));
             }
             // Upstream moves Obtainium itself to the end of the install line:

@@ -158,9 +158,15 @@ public sealed class GitHubSource : AppSourceBase
     {
         var token = GetBool(additionalSettings, "skipAuth") ? null : GetTokenIfAny(additionalSettings);
         var key = EtagKey(url, token);
+        ObtainiumPC.Services.Store.EtagStore.EnsureLoaded(_etagCache);
         if (res.StatusCode == HttpStatusCode.NotModified && _etagCache.TryGet(key, out var hit)) return hit.Body;
         var body = await res.Content.ReadAsStringAsync(ct);
-        if (res.IsSuccessStatusCode && res.Headers.ETag?.Tag is { } tag) _etagCache.Set(key, tag, body);
+        if (res.IsSuccessStatusCode && res.Headers.ETag?.Tag is { } tag)
+        {
+            _etagCache.Set(key, tag, body);
+            // Persisted so a restart keeps the conditional requests (and the rate limit) intact.
+            ObtainiumPC.Services.Store.EtagStore.ScheduleSave(_etagCache);
+        }
         return body;
     }
 
