@@ -4,7 +4,7 @@ using ObtainiumPC.Sources;
 
 namespace ObtainiumPC.Services.Download;
 
-public sealed record DownloadResult(string Path, bool Installable, DownloadService.ChecksumStatus Checksum, AppSourceBase? Source, bool Extractable = false);
+public sealed record DownloadResult(string Path, bool Installable, DownloadService.ChecksumStatus Checksum, AppSourceBase? Source, bool Extractable = false, string? SignatureWarning = null);
 
 /// <summary>
 /// The download pipeline for one tracked app and one chosen asset, independent of any page:
@@ -47,6 +47,20 @@ public static class DownloadCoordinator
             if (DownloadRegistry.Report(entry, p.Received, p.Total)) ui?.Report(p);
         });
         var path = await new DownloadService().DownloadAsync(url, asset.Key, progress, pat, headers, verifyBeforePromote: checksumCheck, subFolder: app.Id, ct: entry.Token).ConfigureAwait(false);
+        // Authenticode: an installer signed by a different publisher than the release the user
+        // already has is worth a warning before it runs.
+        var signature = Security.AuthenticodeService.Verify(path);
+        var signatureWarning = Security.AuthenticodeService.ChangeWarning(
+            app.LastVerifiedSignerThumbprint, app.LastVerifiedPublisher, signature);
+        Logging.AppLogger.Info($"Signature for {asset.Key} of {app.FinalName}: {Security.AuthenticodeService.Describe(signature)}"
+            + (signatureWarning != null ? " (SIGNER CHANGED)" : ""));
+        if (signatureWarning != null) Logging.AppLogger.Warn($"Signer change for {app.FinalName}: {signatureWarning}");
+        // The recorded signer only moves forward on a verified signature that did not change.
+        if (signature.State == Security.SignatureState.Verified && signatureWarning == null && signature.HasSigner)
+        {
+            app.LastVerifiedSignerThumbprint = signature.Thumbprint;
+            app.LastVerifiedPublisher = signature.Publisher;
+        }
         var finalSize = new FileInfo(path).Length;
         entry.ReportFinal(finalSize, finalSize);
         entry.SetPhase("Saving...");
@@ -58,6 +72,7 @@ public static class DownloadCoordinator
         Logging.AppLogger.Info($"Download of {asset.Key}: apps saved in {saveClock.ElapsedMilliseconds} ms");
         if (BatchDownloadPlanner.ShouldLaunchInstaller(source?.SupportsInstall, asset.Key)) { entry.SetPhase("Opening the installer..."); await HoldPhaseForTest(); }
         return new DownloadResult(path, BatchDownloadPlanner.ShouldLaunchInstaller(source?.SupportsInstall, asset.Key), checksum, source,
+            SignatureWarning: signatureWarning,
             Extractable: BatchDownloadPlanner.ShouldExtractArchive(source?.SupportsInstall, asset.Key)
                 && AssetFilterService.HasNoInstallerAsset(app.AssetUrls.Concat(app.OtherAssetUrls).Select(a => a.Key))
                 // Reading the archive header is file I/O: keep it off the UI thread.

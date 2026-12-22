@@ -38,6 +38,11 @@ public sealed class TrackedApp
     /// The variant the user picked last time, version-normalized ("tool-*-win-x64.exe"), so the next
     /// release preselects the same file instead of asking again. Null = never picked by hand.
     [JsonPropertyName("preferredAssetPattern")] public string? PreferredAssetPattern { get; set; }
+
+    /// Authenticode signer of the release that was downloaded and accepted, so the next release can
+    /// be compared against it (a changed publisher is surfaced as a supply-chain warning).
+    [JsonPropertyName("lastVerifiedSignerThumbprint")] public string? LastVerifiedSignerThumbprint { get; set; }
+    [JsonPropertyName("lastVerifiedPublisher")] public string? LastVerifiedPublisher { get; set; }
     [JsonPropertyName("additionalSettings")] public string AdditionalSettingsJson { get; set; } = "{}";
 
     [JsonPropertyName("lastUpdateCheck")] public long? LastUpdateCheckUs { get; set; }

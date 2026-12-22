@@ -476,6 +476,10 @@ namespace ObtainiumPC.Pages
                     }
                 });
                 var fetched = await Services.Download.DownloadCoordinator.FetchAsync(_app, asset, entry, ui);
+                // Authenticode: a release signed by a different publisher than the installed one is
+                // surfaced before the installer runs (the file is already on disk either way).
+                if (fetched.SignatureWarning is { } signatureWarning)
+                    Show(InfoBarSeverity.Warning, signatureWarning);
                 var path = fetched.Path;
                 var installable = fetched.Installable;
                 outcome = installable ? Services.Download.DownloadState.InstallerOpened : Services.Download.DownloadState.Saved;

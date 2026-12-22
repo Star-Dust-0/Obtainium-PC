@@ -22,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\ObtainiumPC\Models\TrackedApp.cs" Link="Models\TrackedApp.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Security\AuthenticodeService.cs" Link="Services\AuthenticodeService.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\BackgroundCheckGuards.cs" Link="Services\BackgroundCheckGuards.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\CheckFailureText.cs" Link="Services\CheckFailureText.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\AppsSummaryText.cs" Link="Services\AppsSummaryText.cs" />
