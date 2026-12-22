@@ -63,6 +63,9 @@
                 <ToggleSwitch x:Name="ParallelDownloadsToggle" Header="Allow parallel downloads" Toggled="ParallelDownloadsToggle_Toggled"/>
                 <ToggleSwitch x:Name="CertPinningToggle" Header="Enable certificate pinning" Toggled="CertPinningToggle_Toggled"/>
                 <ToggleSwitch x:Name="AddWithoutCheckToggle" Header="Offer to add apps without a version check when the source fails" Toggled="AddWithoutCheckToggle_Toggled"/>
+                <ToggleSwitch x:Name="AllowSilentInstallsToggle" Header="Install updates silently when the installer supports it (advanced)" Toggled="AllowSilentInstallsToggle_Toggled"/>
+                <TextBlock Text="Off by default. Inno Setup, NSIS and MSI installers run with their quiet switches, and MSIX packages install without the App Installer window. Anything without a known quiet switch still opens normally. Each app can override this on its options page."
+                           TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
                 </Border>
                 <Border x:Name="SecVersion" CornerRadius="8" BorderThickness="1" Padding="16,12,16,16" Margin="0,0,0,12" HorizontalAlignment="Stretch"

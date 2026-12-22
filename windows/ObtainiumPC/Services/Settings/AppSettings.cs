@@ -39,6 +39,10 @@ public sealed class AppSettings
     public bool BuryNonInstalled { get; set; }
     // lib/providers/settings_provider.dart allowAddingAppsWithoutCheck (default false)
     public bool AllowAddingAppsWithoutCheck { get; set; }
+
+    /// Opt-in (default off): run installers with their quiet switches instead of opening them.
+    /// A per-app override lives in the app's options ("silentInstall" / "silentInstallArgs").
+    public bool AllowSilentInstalls { get; set; }
     // Upstream appListDensity: standard / compact / dense (stored as name).
     public bool ShowSidePane { get; set; }
     public string ListDensity { get; set; } = "standard";

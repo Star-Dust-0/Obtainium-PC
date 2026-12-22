@@ -101,6 +101,7 @@ namespace ObtainiumPC.Pages
             PinUpdatesToggle.IsOn = App.Settings.PinUpdates;
             BuryNonInstalledToggle.IsOn = App.Settings.BuryNonInstalled;
             AddWithoutCheckToggle.IsOn = App.Settings.AllowAddingAppsWithoutCheck;
+            AllowSilentInstallsToggle.IsOn = App.Settings.AllowSilentInstalls;
             DensityCombo.Items.Add("Standard");
             DensityCombo.Items.Add("Compact");
             DensityCombo.Items.Add("Dense");
@@ -251,6 +252,7 @@ namespace ObtainiumPC.Pages
         private void ParallelDownloadsToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.ParallelDownloads = ParallelDownloadsToggle.IsOn; Save(); }
         private void CertPinningToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.EnableCertificatePinning = CertPinningToggle.IsOn; Save(); }
         private void AddWithoutCheckToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.AllowAddingAppsWithoutCheck = AddWithoutCheckToggle.IsOn; Save(); }
+        private void AllowSilentInstallsToggle_Toggled(object sender, RoutedEventArgs e) { if (_loading) return; App.Settings.AllowSilentInstalls = AllowSilentInstallsToggle.IsOn; Save(); }
         public sealed class CategoryRow
         {
             public string Name { get; set; } = "";

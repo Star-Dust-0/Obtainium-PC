@@ -432,9 +432,18 @@ public sealed class DownloadService
     }
 
     /// Opens the downloaded installer for the user. .msi goes through msiexec;
-    /// everything else launches directly. Never silent, never auto-elevated.
-    public static Process? OpenInstaller(string path)
+    /// everything else launches directly. A silent plan is only supplied when the user opted in
+    /// for this app; without one the installer is opened interactively. Never auto-elevated.
+    public static Process? OpenInstaller(string path, SilentInstallPlan? plan = null)
     {
+        if (plan is { UsePackageManager: true })
+        {
+            // MSIX has no command line: the package manager installs it without the App Installer window.
+            _ = MsixInstaller.InstallAsync(path);
+            return null;
+        }
+        if (plan != null)
+            return Process.Start(new ProcessStartInfo(plan.FileName, plan.Arguments) { UseShellExecute = true });
         if (path.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
             return Process.Start(new ProcessStartInfo("msiexec.exe", $"/i \"{path}\"") { UseShellExecute = true });
         return Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });

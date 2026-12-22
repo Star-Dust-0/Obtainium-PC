@@ -100,10 +100,29 @@ public static class DownloadCoordinator
     public static void LaunchInstaller(TrackedApp app, DownloadEntry entry, string path, bool watch = true)
     {
         var launchClock = System.Diagnostics.Stopwatch.StartNew();
-        var proc = DownloadService.OpenInstaller(path);
-        Logging.AppLogger.Info($"Installer {Path.GetFileName(path)} opened for {app.FinalName} in {launchClock.ElapsedMilliseconds} ms (process {(proc == null ? "none" : proc.Id.ToString())})");
+        var plan = PlanSilentInstall(app, path);
+        var proc = DownloadService.OpenInstaller(path, plan);
+        Logging.AppLogger.Info($"Installer {Path.GetFileName(path)} opened {(plan == null ? "interactively" : $"silently ({plan.Kind})")} for {app.FinalName} in {launchClock.ElapsedMilliseconds} ms (process {(proc == null ? "none" : proc.Id.ToString())})");
         if (watch && !Updates.SelfUpdate.IsSelf(app)) _ = WatchInstallAsync(app, entry, proc);
         else proc?.Dispose(); // nothing watches this handle: dispose it here or it leaks
+    }
+
+    /// The silent plan for this install, or null when the user has not opted in (interactive is the default).
+    internal static SilentInstallPlan? PlanSilentInstall(TrackedApp app, string path)
+    {
+        try
+        {
+            var allowed = SilentInstallPolicy.IsAllowed(App.Settings.AllowSilentInstalls, app.GetSettingString(SilentInstallPolicy.PerAppSettingKey));
+            if (!allowed) return null;
+            var plan = SilentInstallPolicy.Plan(true, InstallerKindDetector.DetectFile(path), path, app.GetSettingString(SilentInstallPolicy.PerAppArgumentsKey));
+            if (plan != null) Logging.AppLogger.Info($"Silent install for {app.FinalName}: {plan.Kind} via {plan.FileName} {plan.Arguments}".TrimEnd());
+            return plan;
+        }
+        catch (Exception ex)
+        {
+            Logging.AppLogger.Warn("Silent install planning failed; opening the installer interactively", ex);
+            return null;
+        }
     }
 
     private static readonly SemaphoreSlim InstallerGate = new(1, 1);
@@ -116,7 +135,7 @@ public static class DownloadCoordinator
         await InstallerGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var proc = DownloadService.OpenInstaller(path);
+            var proc = DownloadService.OpenInstaller(path, PlanSilentInstall(app, path));
             // The queue waits on the process below, so it (not the watcher) disposes the handle.
             if (!Updates.SelfUpdate.IsSelf(app)) _ = WatchInstallAsync(app, entry, proc, disposeProcess: false);
             try

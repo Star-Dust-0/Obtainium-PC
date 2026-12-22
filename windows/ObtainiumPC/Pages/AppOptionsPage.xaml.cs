@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using ObtainiumPC.Models;
+using ObtainiumPC.Services.Download;
 using ObtainiumPC.Sources;
 using ObtainiumPC.Sources.Forms;
 
@@ -229,7 +230,69 @@ namespace ObtainiumPC.Pages
                     }
                 }
             }
+
+            AddSilentInstallSection();
             _building = false;
+        }
+
+        /// <summary>Per-app silent install override; the global switch lives in Settings.</summary>
+        private void AddSilentInstallSection()
+        {
+            if (_app == null) return;
+            FormPanel.Children.Add(new TextBlock
+            {
+                Text = "Installing",
+                Style = Pages.ThemeLookup.Style("SubtitleTextBlockStyle"),
+                Margin = new Thickness(0, 20, 0, 6),
+            });
+            var current = (_app.GetSettingString(SilentInstallPolicy.PerAppSettingKey) ?? string.Empty).Trim().ToLowerInvariant();
+            var combo = new ComboBox { Header = "Install updates silently", MinWidth = 260, Margin = new Thickness(0, 4, 0, 8) };
+            combo.Items.Add(new ComboBoxItem { Content = "Use the setting from Settings", Tag = "" });
+            combo.Items.Add(new ComboBoxItem { Content = "Always silent for this app", Tag = "on" });
+            combo.Items.Add(new ComboBoxItem { Content = "Always ask me (interactive)", Tag = "off" });
+            combo.SelectedIndex = current switch { "on" => 1, "off" => 2, _ => 0 };
+            combo.SelectionChanged += async (_, _) =>
+            {
+                if (_building || _app == null || combo.SelectedItem is not ComboBoxItem item) return;
+                var tag = item.Tag as string ?? string.Empty;
+                _app.SetSetting(SilentInstallPolicy.PerAppSettingKey, tag.Length == 0 ? null : tag);
+                await App.SaveAppsAsync();
+            };
+            FormPanel.Children.Add(combo);
+
+            var args = new TextBox
+            {
+                Header = "Custom silent arguments (optional)",
+                Text = _app.GetSettingString(SilentInstallPolicy.PerAppArgumentsKey) ?? string.Empty,
+                PlaceholderText = "e.g. /VERYSILENT /NORESTART",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 8),
+            };
+            var pending = false;
+            async Task Commit()
+            {
+                if (_building || _app == null || !pending) return;
+                pending = false;
+                var value = args.Text.Trim();
+                _app.SetSetting(SilentInstallPolicy.PerAppArgumentsKey, value.Length == 0 ? null : value);
+                await App.SaveAppsAsync();
+            }
+            var timer = DispatcherQueue.CreateTimer();
+            _timers.Add(timer);
+            timer.Interval = TimeSpan.FromMilliseconds(700);
+            timer.IsRepeating = false;
+            timer.Tick += async (_, _) => await Commit();
+            args.TextChanged += (_, _) => { if (_building) return; pending = true; timer.Stop(); timer.Start(); };
+            args.LostFocus += async (_, _) => { timer.Stop(); await Commit(); };
+            _flushers.Add(Commit);
+            FormPanel.Children.Add(args);
+            FormPanel.Children.Add(new TextBlock
+            {
+                Text = "Only used when this app installs silently. Leave empty to use the installer's own quiet switches.",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Foreground = Pages.ThemeLookup.Brush("TextFillColorSecondaryBrush"),
+            });
         }
 
         // ---- Structured-setting codecs (intermediateLink, requestHeader) ----
