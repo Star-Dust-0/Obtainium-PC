@@ -53,6 +53,20 @@ public class AppStoreSerializationTests
     }
 
     [Fact]
+    public void The_settings_of_an_app_with_credentials_stay_an_object_on_disk()
+    {
+        // Regression: the credential path assigned a serialized string to the node, so additionalSettings
+        // was written as one JSON string and every setting of such an app became unreadable.
+        var app = App("alpha");
+        app.LockedSecrets["token-creds"] = "opaque-blob";
+        var json = AppStore.SerializeForDisk(new List<TrackedApp> { app });
+        using var doc = JsonDocument.Parse(json);
+        var settings = doc.RootElement[0].GetProperty("additionalSettings");
+        Assert.Equal(JsonValueKind.Object, settings.ValueKind);
+        Assert.Equal("opaque-blob", settings.GetProperty("token-creds").GetString());
+    }
+
+    [Fact]
     public void A_credential_the_user_cannot_decrypt_is_written_back_unchanged()
     {
         var app = App("alpha");

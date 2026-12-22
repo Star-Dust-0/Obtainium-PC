@@ -143,7 +143,9 @@ public sealed class AppStore
             foreach (var kv in apps[i].LockedSecrets)
                 if (!o.TryGetValue(kv.Key, out var cur) || cur.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(cur.GetString()))
                     o[kv.Key] = JsonSerializer.SerializeToElement(kv.Value);
-            arr[i]!["additionalSettings"] = JsonSerializer.Serialize(o);
+            // Parse, not assign: assigning the string would store additionalSettings as a JSON string
+            // instead of an object, so every setting of an app with credentials was written unreadable.
+            arr[i]!["additionalSettings"] = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(o));
         }
         return arr.ToJsonString(JsonOpts);
     }
