@@ -44,7 +44,9 @@ public class AppStoreSerializationTests
         var json = AppStore.SerializeForDisk(new List<TrackedApp> { app });
         Assert.DoesNotContain("super-secret-token", json);
         using var doc = JsonDocument.Parse(json);
-        var stored = doc.RootElement[0].GetProperty("additionalSettings").GetProperty("token-creds").GetString();
+        // additionalSettings is JSON text inside a JSON string (that is the model's on-disk contract).
+        var settings = JsonDocument.Parse(doc.RootElement[0].GetProperty("additionalSettings").GetString()!).RootElement;
+        var stored = settings.GetProperty("token-creds").GetString();
         Assert.NotNull(stored);
         Assert.True(SecretProtector.TryUnprotect(stored, out var plain));
         Assert.Equal("super-secret-token", plain);
@@ -53,17 +55,21 @@ public class AppStoreSerializationTests
     }
 
     [Fact]
-    public void The_settings_of_an_app_with_credentials_stay_an_object_on_disk()
+    public void The_settings_of_an_app_with_credentials_stay_readable_on_disk()
     {
-        // Regression: the credential path assigned a serialized string to the node, so additionalSettings
-        // was written as one JSON string and every setting of such an app became unreadable.
+        // additionalSettings is written as JSON text inside a JSON string; the model parses it back.
+        // This pins the shape so a change to an object (which the model cannot load) is caught here.
         var app = App("alpha");
         app.LockedSecrets["token-creds"] = "opaque-blob";
         var json = AppStore.SerializeForDisk(new List<TrackedApp> { app });
         using var doc = JsonDocument.Parse(json);
-        var settings = doc.RootElement[0].GetProperty("additionalSettings");
-        Assert.Equal(JsonValueKind.Object, settings.ValueKind);
+        var raw = doc.RootElement[0].GetProperty("additionalSettings");
+        Assert.Equal(JsonValueKind.String, raw.ValueKind);
+        var settings = JsonDocument.Parse(raw.GetString()!).RootElement;
         Assert.Equal("opaque-blob", settings.GetProperty("token-creds").GetString());
+        // And the round trip through the model keeps the setting.
+        var loaded = JsonSerializer.Deserialize<List<TrackedApp>>(json)!;
+        Assert.Equal("opaque-blob", loaded[0].GetSettingString("token-creds"));
     }
 
     [Fact]
