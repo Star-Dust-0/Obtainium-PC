@@ -23,17 +23,21 @@ public class Phase2Tests
     }
 
     [Fact]
-    public void Progress_reports_are_throttled_and_the_result_says_whether_the_ui_may_update()
+    public void A_burst_of_progress_reports_raises_one_change_and_the_state_still_advances()
     {
         var entry = DownloadRegistry.TryBegin("app-throttle", "t.exe")!;
+        var raises = 0;
+        Action handler = () => Interlocked.Increment(ref raises);
+        entry.Changed += handler;
         try
         {
-            Assert.True(DownloadRegistry.Report(entry, 10, 100));
-            Assert.False(DownloadRegistry.Report(entry, 20, 100)); // inside the 150 ms window
-            Assert.Equal((20L, (long?)100L), entry.Snapshot);       // the value still advances
-            Assert.False(DownloadRegistry.Report(entry, 5, 100));   // never moves backwards
+            for (var i = 1; i <= 50; i++) DownloadRegistry.Report(entry, i * 1000, 100_000);
+            // 50 reports inside one 150 ms window reach the UI once (the value itself keeps moving).
+            Assert.InRange(raises, 1, 2);
+            Assert.Equal((50_000L, (long?)100_000L), entry.Snapshot);
+            Assert.False(DownloadRegistry.Report(entry, 10, 100_000)); // never moves backwards
         }
-        finally { DownloadRegistry.End(entry); }
+        finally { entry.Changed -= handler; DownloadRegistry.End(entry); }
     }
 
     [Fact]

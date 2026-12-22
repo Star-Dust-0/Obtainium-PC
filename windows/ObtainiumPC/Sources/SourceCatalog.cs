@@ -98,11 +98,11 @@ public static class SourceCatalog
 
     /// Test seam: how many source objects Resolve has built. The pure name helpers must build none,
     /// which is what keeps the app list from allocating a source graph per row and per keystroke.
-    internal static int SourcesBuilt;
+    [ThreadStatic] internal static int SourcesBuilt;
 
     public static AppSourceBase Resolve(string url, AppSettings settings, string? overrideSource = null)
     {
-        System.Threading.Interlocked.Increment(ref SourcesBuilt);
+        SourcesBuilt++;
         return ResolveCore(url, settings, overrideSource);
     }
 

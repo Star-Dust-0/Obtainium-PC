@@ -30,7 +30,11 @@ public static class AppLogger
     private static string FilePath => Path.Combine(AppSettings.DataDir, "logs.jsonl");
     private static readonly TimeSpan Retention = TimeSpan.FromDays(7);
 
-    private static readonly Channel<LogEntry> Queue = Channel.CreateBounded<LogEntry>(
+    /// One queued line with the directory that was current when it was logged: the writer must not
+    /// read the (mutable) data directory later, or a line can land in another profile's file.
+    private sealed record Queued(LogEntry Entry, string Dir);
+
+    private static readonly Channel<Queued> Queue = Channel.CreateBounded<Queued>(
         new BoundedChannelOptions(8192) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
 
     private static int _pending;
@@ -47,7 +51,7 @@ public static class AppLogger
         {
             var entry = new LogEntry(DateTimeOffset.Now, level, message, error?.ToString());
             Interlocked.Increment(ref _pending);
-            if (!Queue.Writer.TryWrite(entry)) Interlocked.Decrement(ref _pending);
+            if (!Queue.Writer.TryWrite(new Queued(entry, AppSettings.DataDir))) Interlocked.Decrement(ref _pending);
             _ = Writer.Value; // start the writer on first use
         }
         catch { /* logging never throws */ }
@@ -55,7 +59,7 @@ public static class AppLogger
 
     private static async Task DrainLoopAsync()
     {
-        var batch = new List<LogEntry>(256);
+        var batch = new List<Queued>(256);
         var reader = Queue.Reader;
         while (await reader.WaitToReadAsync().ConfigureAwait(false))
         {
@@ -90,48 +94,50 @@ public static class AppLogger
     private static long _fileBytes = -1;
     private static string _sizedFor = "";
 
-    private static void AppendBatch(List<LogEntry> batch)
+    private static void AppendBatch(List<Queued> batch)
     {
         lock (Gate)
         {
-            Directory.CreateDirectory(AppSettings.DataDir);
-            var dir = AppSettings.DataDir;
-            if (_fileBytes < 0 || !string.Equals(_sizedFor, dir, StringComparison.Ordinal))
-            {
-                _sizedFor = dir;
-                var f = new FileInfo(FilePath);
-                _fileBytes = f.Exists ? f.Length : 0;
-            }
             var sb = new StringBuilder();
-            foreach (var entry in batch)
+            foreach (var item in batch)
             {
-                var line = JsonSerializer.Serialize(entry) + "\n";
+                var dir = item.Dir;
+                if (_fileBytes < 0 || !string.Equals(_sizedFor, dir, StringComparison.Ordinal))
+                {
+                    Directory.CreateDirectory(dir);
+                    _sizedFor = dir;
+                    var f = new FileInfo(Path.Combine(dir, "logs.jsonl"));
+                    _fileBytes = f.Exists ? f.Length : 0;
+                }
+                Directory.CreateDirectory(dir);
+                var path = Path.Combine(dir, "logs.jsonl");
+                var line = JsonSerializer.Serialize(item.Entry) + "\n";
                 if (_fileBytes > 0 && _fileBytes + line.Length > MaxBytes)
                 {
-                    Commit(sb);
-                    Rotate();
+                    Commit(sb, path);
+                    Rotate(path);
                     _fileBytes = 0;
                 }
                 sb.Append(line);
                 _fileBytes += line.Length;
+                Commit(sb, path);
             }
-            Commit(sb);
         }
     }
 
-    private static void Commit(StringBuilder sb)
+    private static void Commit(StringBuilder sb, string path)
     {
         if (sb.Length == 0) return;
-        File.AppendAllText(FilePath, sb.ToString());
+        File.AppendAllText(path, sb.ToString());
         sb.Clear();
     }
 
-    private static void Rotate()
+    private static void Rotate(string path)
     {
         try
         {
-            if (!File.Exists(FilePath)) return;
-            File.Move(FilePath, Path.Combine(AppSettings.DataDir, "logs.previous.jsonl"), overwrite: true);
+            if (!File.Exists(path)) return;
+            File.Move(path, Path.Combine(Path.GetDirectoryName(path)!, "logs.previous.jsonl"), overwrite: true);
         }
         catch { /* rotation is best effort */ }
     }
