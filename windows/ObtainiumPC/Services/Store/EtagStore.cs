@@ -26,13 +26,21 @@ public static class EtagStore
     private static readonly object Gate = new();
     // The path the cache was last loaded from: a different data directory (a test profile) loads again.
     private static string? _loadedFrom;
+    // Off until the app turns it on: unit tests of the pure logic must never read or write the user's
+    // real profile, and an agent-hosted test run must not inherit a previous run's cache.
+    private static volatile bool _persistEnabled;
     private static System.Threading.Timer? _flush;
 
     public static string FilePath => Path.Combine(AppSettings.DataDir, "etags.json");
 
     /// Loads once per process. A missing or corrupt file leaves the cache empty (it is a cache).
-    public static void EnsureLoaded(EtagCache cache)
+    /// Turns persistence on (the app calls this once, after settings load).
+    public static void EnablePersistence() => _persistEnabled = true;
+
+    /// <param name="force">Read the file even when persistence is off (tests of the store itself).</param>
+    public static void EnsureLoaded(EtagCache cache, bool force = false)
     {
+        if (!_persistEnabled && !force) return;
         var path = FilePath;
         lock (Gate)
         {
@@ -74,6 +82,7 @@ public static class EtagStore
     /// Coalesces saves: a check run touches many keys, one write follows.
     public static void ScheduleSave(EtagCache cache, int delayMs = 5000)
     {
+        if (!_persistEnabled) return;
         lock (Gate)
         {
             _flush?.Dispose();

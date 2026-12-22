@@ -85,7 +85,7 @@ public class CacheRetentionTests : IDisposable
         var reloaded = new EtagCache(4);
         // A fresh process would load from disk; the static "loaded once" flag is per process, so
         // this test reads the file directly through a second store call.
-        EtagStore.EnsureLoaded(reloaded);
+        EtagStore.EnsureLoaded(reloaded, force: true);
         Assert.True(reloaded.TryGet("https://api.github.com/repos/a/b/releases", out var etag, out var body));
         Assert.Equal("\"v1\"", etag);
         Assert.Contains("v1", body);
@@ -97,7 +97,7 @@ public class CacheRetentionTests : IDisposable
         Directory.CreateDirectory(_dir);
         File.WriteAllText(EtagStore.FilePath, "{not json");
         var cache = new EtagCache(4);
-        var ex = Record.Exception(() => EtagStore.EnsureLoaded(cache));
+        var ex = Record.Exception(() => EtagStore.EnsureLoaded(cache, force: true));
         Assert.Null(ex);
         Assert.Equal(0, cache.Count);
     }

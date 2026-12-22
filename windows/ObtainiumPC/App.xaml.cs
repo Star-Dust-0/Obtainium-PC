@@ -98,6 +98,8 @@ namespace ObtainiumPC
                 if (MainWindowInstance is MainWindow mw)
                     mw.DispatcherQueue.TryEnqueue(() => mw.ApplyLocalization());
             };
+            // The GitHub ETag cache persists only in the real app (never in unit-test processes).
+            Services.Store.EtagStore.EnablePersistence();
             // Packaged apps (MSIX/AppX) are read through WinRT by the app; the service itself stays pure.
             Services.Detection.InstalledAppsService.MsixReaderOverride ??= Services.Detection.MsixPackageReader.List;
             Store = new AppStore();

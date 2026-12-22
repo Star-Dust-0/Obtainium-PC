@@ -146,6 +146,7 @@ public sealed class GitHubSource : AppSourceBase
     // Bounded: a tray app that checks hundreds of repositories for days would otherwise keep every
     // release list it ever downloaded.
     private static readonly EtagCache _etagCache = new();
+    private static int _etagLoaded;
 
     internal static string EtagKey(string url, string? token) =>
         url + "|" + (string.IsNullOrEmpty(token) ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token))));
@@ -158,7 +159,9 @@ public sealed class GitHubSource : AppSourceBase
     {
         var token = GetBool(additionalSettings, "skipAuth") ? null : GetTokenIfAny(additionalSettings);
         var key = EtagKey(url, token);
-        ObtainiumPC.Services.Store.EtagStore.EnsureLoaded(_etagCache);
+        // Loaded once per process, not per request: the cache is process-wide and the file is small.
+        if (System.Threading.Interlocked.Exchange(ref _etagLoaded, 1) == 0)
+            ObtainiumPC.Services.Store.EtagStore.EnsureLoaded(_etagCache);
         if (res.StatusCode == HttpStatusCode.NotModified && _etagCache.TryGet(key, out var hit)) return hit.Body;
         var body = await res.Content.ReadAsStringAsync(ct);
         if (res.IsSuccessStatusCode && res.Headers.ETag?.Tag is { } tag)
