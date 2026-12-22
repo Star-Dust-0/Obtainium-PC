@@ -102,6 +102,7 @@ namespace ObtainiumPC.Pages
             BuryNonInstalledToggle.IsOn = App.Settings.BuryNonInstalled;
             AddWithoutCheckToggle.IsOn = App.Settings.AllowAddingAppsWithoutCheck;
             AllowSilentInstallsToggle.IsOn = App.Settings.AllowSilentInstalls;
+            StartWithWindowsToggle.IsOn = Services.Settings.StartupRegistration.IsEnabled();
             DensityCombo.Items.Add("Standard");
             DensityCombo.Items.Add("Compact");
             DensityCombo.Items.Add("Dense");
@@ -253,6 +254,19 @@ namespace ObtainiumPC.Pages
         private void CertPinningToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.EnableCertificatePinning = CertPinningToggle.IsOn; Save(); }
         private void AddWithoutCheckToggle_Toggled(object sender, RoutedEventArgs e) { App.Settings.AllowAddingAppsWithoutCheck = AddWithoutCheckToggle.IsOn; Save(); }
         private void AllowSilentInstallsToggle_Toggled(object sender, RoutedEventArgs e) { if (_loading) return; App.Settings.AllowSilentInstalls = AllowSilentInstallsToggle.IsOn; Save(); }
+        private void StartWithWindowsToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            // The switch reflects the registry, so a failed write must not leave it looking on.
+            if (StartWithWindowsToggle.IsOn)
+            {
+                if (!Services.Settings.StartupRegistration.Enable(Services.Settings.StartupRegistration.ExecutablePath()))
+                    StartWithWindowsToggle.IsOn = false;
+            }
+            else Services.Settings.StartupRegistration.Disable();
+            App.Settings.StartMinimizedWithWindows = Services.Settings.StartupRegistration.IsEnabled();
+            Save();
+        }
         public sealed class CategoryRow
         {
             public string Name { get; set; } = "";

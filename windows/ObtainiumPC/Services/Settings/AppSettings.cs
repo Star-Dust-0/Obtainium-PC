@@ -40,6 +40,9 @@ public sealed class AppSettings
     // lib/providers/settings_provider.dart allowAddingAppsWithoutCheck (default false)
     public bool AllowAddingAppsWithoutCheck { get; set; }
 
+    /// Start with Windows, minimized to the notification area (HKCU\...\Run with --minimized).
+    public bool StartMinimizedWithWindows { get; set; }
+
     /// Opt-in (default off): run installers with their quiet switches instead of opening them.
     /// A per-app override lives in the app's options ("silentInstall" / "silentInstallArgs").
     public bool AllowSilentInstalls { get; set; }

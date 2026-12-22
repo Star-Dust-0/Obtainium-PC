@@ -253,6 +253,24 @@ namespace ObtainiumPC
         /// even when it is hidden in the tray.
         public void RestoreFromSecondLaunch() => DispatcherQueue.TryEnqueue(ShowFromTray);
 
+        /// <summary>
+        /// Started at sign-in with "--minimized": hide into the tray once the window is up. Without a
+        /// tray icon the window stays visible, so the app can never start invisible.
+        /// </summary>
+        public void StartHiddenToTray() => DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (TrayActive) AppWindow.Hide();
+                else ShowFromTray();
+            }
+            catch (Exception ex)
+            {
+                Services.Logging.AppLogger.Warn("Start minimized failed; showing the window", ex);
+                ShowFromTray();
+            }
+        });
+
         private void ShowFromTray()
         {
             AppWindow.Show();
