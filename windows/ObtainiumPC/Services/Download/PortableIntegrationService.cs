@@ -72,7 +72,11 @@ public static class PortableIntegrationService
                 if (named != null) return named;
             }
             // Otherwise the shallowest one: a launcher at the top of the folder beats a helper deep inside.
-            return exes.OrderBy(e => e.Count(c => c == Path.DirectorySeparatorChar)).First();
+            // Ties are broken by name so the same folder always yields the same program.
+            return exes
+                .OrderBy(e => e.Count(c => c == Path.DirectorySeparatorChar))
+                .ThenBy(e => e, StringComparer.OrdinalIgnoreCase)
+                .First();
         }
         catch { return null; }
     }

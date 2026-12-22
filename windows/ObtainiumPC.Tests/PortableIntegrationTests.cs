@@ -44,10 +44,13 @@ public class PortableIntegrationTests
             File.WriteAllText(Path.Combine(dir, "helper.exe"), "");
             Assert.Equal(single, PortableIntegrationService.PrimaryExecutable(dir, "Tool"));
 
+            // No name match and both at the same depth: the tie is broken by name, so the choice is stable.
+            Assert.Equal(Path.Combine(dir, "helper.exe"), PortableIntegrationService.PrimaryExecutable(dir, "Unrelated"));
+
+            // A launcher at the top of the folder beats a program buried in a subfolder.
             var nested = Directory.CreateDirectory(Path.Combine(dir, "bin")).FullName;
-            File.WriteAllText(Path.Combine(nested, "deep.exe"), "");
-            // No name match: the shallowest executable wins over one buried in a subfolder.
-            Assert.Equal(single, PortableIntegrationService.PrimaryExecutable(dir, "Unrelated"));
+            File.WriteAllText(Path.Combine(nested, "aaa.exe"), "");
+            Assert.Equal(Path.Combine(dir, "helper.exe"), PortableIntegrationService.PrimaryExecutable(dir, "Unrelated"));
         }
         finally { Directory.Delete(dir, true); }
     }
