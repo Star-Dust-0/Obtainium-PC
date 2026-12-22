@@ -68,8 +68,9 @@ namespace ObtainiumPC
             Services.Notifications.Notifier.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
             _window.Activate();
             // Started by the sign-in entry ("--minimized"): go to the tray instead of the screen.
-            if (Services.Settings.StartupRegistration.StartedMinimized(Environment.GetCommandLineArgs()))
-                _window.StartHiddenToTray();
+            if (Services.Settings.StartupRegistration.StartedMinimized(Environment.GetCommandLineArgs())
+                && _window is MainWindow startedWindow)
+                startedWindow.StartHiddenToTray();
         }
 
         /// Routes an obtainium:// link from a command line to the shell once

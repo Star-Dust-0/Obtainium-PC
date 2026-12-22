@@ -268,8 +268,8 @@ namespace ObtainiumPC.Pages
             if (changeLabel.Length > 0)
                 panel.Children.Add(new TextBlock
                 {
-                    Text = changeLabel + (_app?.InstalledVersion is { Length: > 0 } from && _app.LatestVersion is { Length: > 0 } to
-                        ? ": " + from + " -> " + to : ""),
+                    Text = changeLabel + (_app?.InstalledVersion is { Length: > 0 } installedText && _app.LatestVersion is { Length: > 0 } latestText
+                        ? ": " + installedText + " -> " + latestText : ""),
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Margin = new Thickness(0, 0, 0, 6),
                 });
