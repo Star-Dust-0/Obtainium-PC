@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using ObtainiumPC.Services.Http;
 
@@ -94,9 +95,34 @@ public sealed class DownloadService
         var dir = string.IsNullOrEmpty(subFolder) ? DownloadDir : Path.Combine(DownloadDir, Sanitize(subFolder));
         Directory.CreateDirectory(dir);
         var target = Path.Combine(dir, Sanitize(fileName));
-        using var res = await SendFollowingRedirectsAsync(HttpMethod.Get, url, personalAccessToken, extraHeaders, ct).ConfigureAwait(false);
+        var part = target + ".part";
+        var metaPath = part + ".meta";
+        // Resume: an earlier attempt's .part plus its sidecar can be continued with a Range request,
+        // as long as the sidecar proves it belongs to this URL and carries a validator.
+        var existingBytes = File.Exists(part) ? new FileInfo(part).Length : 0;
+        var priorMeta = ReadMeta(metaPath);
+        var wantResume = ResumePlanner.CanResume(priorMeta, url, existingBytes) && ResumePlanner.IfRange(priorMeta) != null;
+        using var res = await SendFollowingRedirectsAsync(HttpMethod.Get, url, personalAccessToken, extraHeaders, ct,
+            rangeFrom: wantResume ? existingBytes : null,
+            ifRange: wantResume ? ResumePlanner.IfRange(priorMeta) : null).ConfigureAwait(false);
+        if (wantResume && res.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            // The offset is past the server's file: this partial file is not usable.
+            TryDelete(part); TryDelete(metaPath);
+            throw new IOException("The partial download does not match the server's file; starting over.");
+        }
         res.EnsureSuccessStatusCode();
-        var total = res.Content.Headers.ContentLength;
+        var contentRange = res.Content.Headers.ContentRange;
+        var append = wantResume
+            && ResumePlanner.Decide(res.StatusCode) == ResumeAction.Append
+            && ResumePlanner.ContentRangeStartsAt(contentRange?.ToString(), existingBytes);
+        if (wantResume && !append)
+            Logging.AppLogger.Info($"Server did not continue the partial download of {fileName}; restarting from zero");
+        long received = append ? existingBytes : 0;
+        var total = append
+            ? (contentRange?.Length ?? (res.Content.Headers.ContentLength is { } remaining ? existingBytes + remaining : null))
+            : res.Content.Headers.ContentLength;
+        WriteMeta(metaPath, new PartMeta(url, res.Headers.ETag?.Tag, res.Content.Headers.LastModified?.ToString("R"), total));
         // Release-asset API metadata (JSON) is never an installer.
         if (mediaType0(res) is { } mt0 && mt0.Contains("json", StringComparison.OrdinalIgnoreCase)
             && !fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
@@ -109,13 +135,12 @@ public sealed class DownloadService
         // Stream into <name>.part and move into place only after the checks pass: a
         // dropped connection, cancel or bad payload never leaves a partial file under the
         // installer's real name, and never destroys an earlier good download of it.
-        var part = target + ".part";
-        long received = 0;
         try
         {
             await using (var input = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
+            await using (var output = new FileStream(part, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
             {
+                if (append) progress?.Report((received, total)); // show the offset we resumed from
                 var buffer = new byte[81920];
                 int read;
                 while ((read = await input.ReadAsync(buffer, ct)) > 0)
@@ -135,17 +160,42 @@ public sealed class DownloadService
             var checkedMs = phaseClock.ElapsedMilliseconds;
             phaseClock.Restart();
             await Task.Run(() => File.Move(part, target, overwrite: true), ct).ConfigureAwait(false);
+            TryDelete(metaPath);
             Logging.AppLogger.Info($"Download {fileName}: checked in {checkedMs} ms, moved into place in {phaseClock.ElapsedMilliseconds} ms");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // An explicit cancel means "start over next time": nothing to resume.
+            TryDelete(part); TryDelete(metaPath);
+            throw;
+        }
+        catch (InvalidDataException)
+        {
+            // Terminal: the payload is wrong (metadata page, truncated file, checksum mismatch).
+            TryDelete(part); TryDelete(metaPath);
+            throw;
         }
         catch
         {
-            TryDelete(part);
+            // A transient failure keeps .part + .meta so the retry continues with a Range request.
             throw;
         }
         return target;
     }
 
     private static string? mediaType0(HttpResponseMessage res) => res.Content.Headers.ContentType?.MediaType;
+
+    private static PartMeta? ReadMeta(string path)
+    {
+        try { return File.Exists(path) ? PartMeta.Parse(File.ReadAllText(path)) : null; }
+        catch { return null; }
+    }
+
+    private static void WriteMeta(string path, PartMeta meta)
+    {
+        // The sidecar is an optimisation: failing to write it must never fail the download.
+        try { File.WriteAllText(path, meta.ToJson()); } catch { }
+    }
 
     /// GitHub release-asset API URLs (api.github.com/.../releases/assets/ID) answer with
     /// JSON metadata unless the request asks for the binary, with or without a token.
@@ -175,7 +225,8 @@ public sealed class DownloadService
     /// https to http downgrade is refused.
     internal static async Task<HttpResponseMessage> SendFollowingRedirectsAsync(
         HttpMethod method, string url, string? personalAccessToken,
-        IReadOnlyDictionary<string, string>? extraHeaders, CancellationToken ct)
+        IReadOnlyDictionary<string, string>? extraHeaders, CancellationToken ct,
+        long? rangeFrom = null, string? ifRange = null)
     {
         var originalHost = new Uri(url).Host;
         var current = url;
@@ -186,6 +237,10 @@ public sealed class DownloadService
             var headers = string.Equals(currentUri.Host, originalHost, StringComparison.OrdinalIgnoreCase) ? extraHeaders : null;
             using var req = BuildRequest(current, token, headers);
             req.Method = method;
+            // Range survives every hop: release assets redirect to a CDN host that must continue the
+            // same transfer, and If-Range stops it from mixing two different files.
+            if (rangeFrom is > 0) req.Headers.TryAddWithoutValidation("Range", ResumePlanner.RangeHeader(rangeFrom.Value));
+            if (!string.IsNullOrEmpty(ifRange)) req.Headers.TryAddWithoutValidation("If-Range", ifRange);
             var res = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             var code = (int)res.StatusCode;
             if (code is 301 or 302 or 303 or 307 or 308 && res.Headers.Location is { } loc)

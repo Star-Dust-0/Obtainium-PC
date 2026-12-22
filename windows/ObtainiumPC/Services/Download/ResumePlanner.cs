@@ -52,8 +52,9 @@ public static class ResumePlanner
     {
         if (meta == null || partBytes <= 0) return false;
         if (!string.Equals(meta.Url, url, StringComparison.Ordinal)) return false;
-        // A sidecar that says the file should be smaller than what is on disk cannot be trusted.
-        if (meta.ExpectedLength is > 0 && partBytes > meta.ExpectedLength.Value) return false;
+        // A sidecar that says the file should be smaller than what is on disk cannot be trusted, and a
+        // partial file that already holds every expected byte has nothing left to continue.
+        if (meta.ExpectedLength is > 0 && partBytes >= meta.ExpectedLength.Value) return false;
         return true;
     }
 
