@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Windows.ApplicationModel;
 using Windows.Management.Deployment;
 
 namespace ObtainiumPC.Services.Detection;
