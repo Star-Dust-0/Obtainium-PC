@@ -24,6 +24,8 @@ namespace ObtainiumPC.Pages
         private bool _building;
         private bool _dirty;
         private readonly List<Func<Task>> _flushers = new();
+        // Per-field debounce timers: a running DispatcherQueueTimer keeps firing after the page is gone.
+        private readonly List<Microsoft.UI.Dispatching.DispatcherQueueTimer> _timers = new();
 
         public AppOptionsPage()
         {
@@ -45,6 +47,8 @@ namespace ObtainiumPC.Pages
         protected override async void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            foreach (var timer in _timers) { try { timer.Stop(); } catch { } }
+            _timers.Clear();
             var app = _app;
             try
             {
@@ -163,7 +167,7 @@ namespace ObtainiumPC.Pages
                             var value = box.Text.Trim();
                             if (validateRegex && value.Length > 0)
                             {
-                                try { _ = Regex.Match("", value); error.Visibility = Visibility.Collapsed; }
+                                try { _ = Services.Versioning.UserRegex.Create(value); error.Visibility = Visibility.Collapsed; }
                                 catch (ArgumentException)
                                 {
                                     error.Text = "Invalid regular expression; not saved.";
@@ -184,6 +188,7 @@ namespace ObtainiumPC.Pages
                         // Saved when the box loses focus, shortly after typing stops, and when the page is left,
                         // so closing the window right after typing does not lose the edit.
                         var timer = DispatcherQueue.CreateTimer();
+                        _timers.Add(timer);
                         timer.Interval = TimeSpan.FromMilliseconds(700);
                         timer.IsRepeating = false;
                         timer.Tick += async (_, _) => await Commit();

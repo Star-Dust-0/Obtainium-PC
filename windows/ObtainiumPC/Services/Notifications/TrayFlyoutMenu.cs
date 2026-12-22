@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using ObtainiumPC.Services.Download;
+using ObtainiumPC.Services.Localization;
 using ObtainiumPC.Services.Logging;
 
 namespace ObtainiumPC.Services.Notifications;
@@ -145,19 +146,17 @@ internal sealed class TrayFlyoutMenu
             it.Click += (_, _) => host.DispatcherQueue.TryEnqueue(() => { try { a(); } catch (Exception e) { AppLogger.Warn("Tray menu action failed", e); } });
             return it;
         }
-        flyout.Items.Add(Item("Open Obtainium-PC", "\uE8A7", _open));
-        flyout.Items.Add(Item(active > 0 ? $"Downloads ({active} running)" : "Downloads", "\uE896", _downloads));
-        flyout.Items.Add(Item("Cancel all downloads", "\uE711", _cancelAll, active > 0));
-        flyout.Items.Add(Item("Check for updates", "\uE72C", _check));
+        flyout.Items.Add(Item(Loc.T("Open Obtainium-PC"), "\uE8A7", _open));
+        flyout.Items.Add(Item(active > 0 ? string.Format(Loc.T("Downloads ({0} running)"), active) : Loc.T("Downloads"), "\uE896", _downloads));
+        flyout.Items.Add(Item(Loc.T("Cancel all downloads"), "\uE711", _cancelAll, active > 0));
+        flyout.Items.Add(Item(Loc.T("Check for updates"), "\uE72C", _check));
         flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(Item("Exit", "\uE7E8", _exit));
+        flyout.Items.Add(Item(Loc.T("Exit"), "\uE7E8", _exit));
         flyout.Closed += (_, _) => host.DispatcherQueue.TryEnqueue(() => { try { host.AppWindow.Hide(); } catch { } });
         // The default presenter paints its own opaque surface over any system backdrop. Make the
         // presenter background a light tint so the acrylic behind the popup can show through.
         try
         {
-            var dark = (anchor.ActualTheme == ElementTheme.Dark);
-            var tint = dark ? Windows.UI.Color.FromArgb(0x66, 0x20, 0x20, 0x20) : Windows.UI.Color.FromArgb(0x66, 0xF3, 0xF3, 0xF3);
             var style = new Style(typeof(MenuFlyoutPresenter));
             if (Application.Current.Resources.TryGetValue("DefaultMenuFlyoutPresenterStyle", out var baseStyle) && baseStyle is Style bs) style.BasedOn = bs;
             style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Microsoft.UI.Colors.Transparent)));

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("ObtainiumPC.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+10bfaa4deb2df801c1e8754856f37edb7fa3e92e")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+963a65e4862391596c3c2a351504b8a9d2ae546e")]
 [assembly: System.Reflection.AssemblyProductAttribute("ObtainiumPC.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("ObtainiumPC.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

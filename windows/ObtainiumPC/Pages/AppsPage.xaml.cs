@@ -484,7 +484,7 @@ namespace ObtainiumPC.Pages
                 {
                     try
                     {
-                        var rx = new System.Text.RegularExpressions.Regex(filterRe);
+                        var rx = Services.Versioning.UserRegex.Create(filterRe);
                         var matchIdx = assets.FindIndex(a => rx.IsMatch(a.Key));
                         if (matchIdx >= 0) index = matchIdx;
                     }
