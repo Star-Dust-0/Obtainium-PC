@@ -18,6 +18,10 @@ public static class PortableIntegrationService
     /// <summary>Test seam for adding one directory to the user's PATH.</summary>
     internal static Func<string, bool>? UserPathEditor;
 
+    /// Per-app opt-ins, stored in the app's additional settings like every other per-app option.
+    public const string StartMenuShortcutKey = "portableStartMenuShortcut";
+    public const string ShimsKey = "portableCliShims";
+
     public static string StartMenuFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "Microsoft", "Windows", "Start Menu", "Programs", "Obtainium-PC");

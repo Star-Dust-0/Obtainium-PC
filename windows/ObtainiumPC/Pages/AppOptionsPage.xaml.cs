@@ -293,6 +293,42 @@ namespace ObtainiumPC.Pages
                 FontSize = 12,
                 Foreground = Pages.ThemeLookup.Brush("TextFillColorSecondaryBrush"),
             });
+
+            // Portable apps: optional Windows integration applied after each extraction.
+            var shortcut = new ToggleSwitch
+            {
+                Header = "Add a Start Menu shortcut after a portable update",
+                IsOn = _app.GetSettingBool(PortableIntegrationService.StartMenuShortcutKey),
+                Margin = new Thickness(0, 12, 0, 4),
+            };
+            shortcut.Toggled += async (_, _) =>
+            {
+                if (_building || _app == null) return;
+                _app.SetSetting(PortableIntegrationService.StartMenuShortcutKey, shortcut.IsOn);
+                await App.SaveAppsAsync();
+            };
+            FormPanel.Children.Add(shortcut);
+
+            var shims = new ToggleSwitch
+            {
+                Header = "Expose this app's command-line tools in PATH",
+                IsOn = _app.GetSettingBool(PortableIntegrationService.ShimsKey),
+                Margin = new Thickness(0, 4, 0, 4),
+            };
+            shims.Toggled += async (_, _) =>
+            {
+                if (_building || _app == null) return;
+                _app.SetSetting(PortableIntegrationService.ShimsKey, shims.IsOn);
+                await App.SaveAppsAsync();
+            };
+            FormPanel.Children.Add(shims);
+            FormPanel.Children.Add(new TextBlock
+            {
+                Text = "Both apply to portable apps after their next update. The shims live in one folder that is added to your user PATH once.",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Foreground = Pages.ThemeLookup.Brush("TextFillColorSecondaryBrush"),
+            });
         }
 
         // ---- Structured-setting codecs (intermediateLink, requestHeader) ----

@@ -166,6 +166,8 @@ namespace ObtainiumPC.Pages
             // standard), when the recorded install matches the latest version.
             var trackOnly = _app.AdditionalSettings.TryGetValue("trackOnly", out var to)
                 && to.ValueKind == System.Text.Json.JsonValueKind.True;
+            UninstallPortableButton.Visibility = string.IsNullOrEmpty(_app.ExtractedPath) ? Visibility.Collapsed : Visibility.Visible;
+            _ = RefreshRollbackButtonAsync();
             ResetInstallButton.Visibility = trackOnly
                 && _app.InstalledVersion != null
                 && _app.InstalledVersion == _app.LatestVersion
@@ -746,6 +748,93 @@ Show(InfoBarSeverity.Warning, Services.Localization.Loc.T("No installed version 
                 Show(InfoBarSeverity.Error, Services.Localization.Loc.T("Update check failed on the new URL: ") + Services.Localization.SourceErrorText.Describe(ex, Services.Localization.Loc.T));
             }
             Render();
+        }
+
+        /// The retained previous installer lives on disk, so the lookup runs off the UI thread.
+        private async Task RefreshRollbackButtonAsync()
+        {
+            var app = _app;
+            if (app == null) { RollbackButton.Visibility = Visibility.Collapsed; return; }
+            try
+            {
+                var candidate = await Task.Run(() => Services.Download.DownloadCoordinator.RollbackCandidate(app));
+                if (!ReferenceEquals(app, _app)) return; // the page moved to another app meanwhile
+                RollbackButton.Visibility = candidate != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                Services.Logging.AppLogger.Warn("Rollback lookup failed", ex);
+                RollbackButton.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        /// 1-click rollback: open the older installer the cache kept, after saying which one it is.
+        private async void Rollback_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (_app == null) return;
+                var app = _app;
+                var candidate = await Task.Run(() => Services.Download.DownloadCoordinator.RollbackCandidate(app));
+                if (candidate == null)
+                {
+                    Show(InfoBarSeverity.Informational, "No older installer is kept for this app.");
+                    RollbackButton.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                var dialog = new ThemedContentDialog
+                {
+                    Title = "Roll back to the previous version",
+                    Content = "Obtainium-PC will open the installer it kept for this app: " + candidate.FileName
+                        + ", saved " + candidate.WrittenAt.LocalDateTime.ToString("g") + ". It installs the same way an update does.",
+                    PrimaryButtonText = "Roll back",
+                    CloseButtonText = "Cancel",
+                    XamlRoot = XamlRoot,
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                if (!Services.Download.DownloadCoordinator.Rollback(app))
+                    Show(InfoBarSeverity.Warning, "The retained installer could not be opened. It may have been removed.");
+            }
+            catch (Exception ex)
+            {
+                Services.Logging.AppLogger.Warn("Rollback failed", ex);
+                Show(InfoBarSeverity.Error, "The rollback could not be started.");
+            }
+        }
+
+        /// Removes a portable app completely: extracted folder, Start Menu shortcut and CLI shims.
+        private async void UninstallPortable_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (_app == null || string.IsNullOrEmpty(_app.ExtractedPath)) return;
+                var app = _app;
+                var folder = app.ExtractedPath!;
+                var running = await Task.Run(() => Services.Download.PortableLockCheck.BlockingProcesses(folder));
+                if (running.Count > 0)
+                {
+                    Show(InfoBarSeverity.Warning, string.Join(", ", running.Select(p => p.ProcessName).Distinct())
+                        + " is running from this app's folder. Close it, then uninstall.");
+                    return;
+                }
+                var dialog = new ThemedContentDialog
+                {
+                    Title = "Uninstall " + app.FinalName,
+                    Content = "This deletes the extracted folder " + folder
+                        + ", its Start Menu shortcut and its command-line shims. Your own files elsewhere are not touched.",
+                    PrimaryButtonText = "Uninstall",
+                    CloseButtonText = "Cancel",
+                    XamlRoot = XamlRoot,
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await Services.Download.DownloadCoordinator.UninstallPortableAsync(app)) Render();
+                else Show(InfoBarSeverity.Warning, "The app could not be removed. Close it and try again.");
+            }
+            catch (Exception ex)
+            {
+                Services.Logging.AppLogger.Warn("Portable uninstall failed", ex);
+                Show(InfoBarSeverity.Error, "The app could not be removed.");
+            }
         }
 
         private async void ResetInstall_Click(object sender, RoutedEventArgs e)

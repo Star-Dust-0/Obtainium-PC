@@ -83,6 +83,7 @@ public static class DownloadCoordinator
     /// There is no installer to watch, so the app is marked installed directly (source "manual", like Mark as updated).
     public static async Task<ExtractionResult> ExtractAsync(TrackedApp app, DownloadEntry entry, string zipPath)
     {
+        EnsurePortableAppClosed(app);
         entry.SetPhase("Extracting...");
         var result = await ZipExtractionService.ExtractAsync(zipPath, ct: entry.Token, ownerId: app.Id, folderName: app.FinalName).ConfigureAwait(false);
         app.ExtractedPath = result.Folder;
@@ -92,6 +93,7 @@ public static class DownloadCoordinator
         await App.SaveAppsAsync().ConfigureAwait(false);
         Updates.BackgroundUpdateService.Instance.NotifyAppsChanged();
         Logging.AppLogger.Info($"Extracted {Path.GetFileName(zipPath)} for {app.FinalName} to {result.Folder} ({result.FileCount} files)");
+        ApplyPortableIntegration(app, result.Folder);
         return result;
     }
 
@@ -213,6 +215,94 @@ public static class DownloadCoordinator
                 Logging.AppLogger.Info($"Retention: removed {deleted.Count} older installer(s) for {app.FinalName}");
         }
         catch (Exception ex) { Logging.AppLogger.Warn("Installer retention failed", ex); }
+    }
+
+    /// A portable app cannot be updated or removed while its own program is running: the files are locked
+    /// and a half-moved folder rolls the update back. The user is told to close it first.
+    private static void EnsurePortableAppClosed(TrackedApp app)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(app.ExtractedPath) || !Directory.Exists(app.ExtractedPath)) return;
+            var running = PortableLockCheck.BlockingProcesses(app.ExtractedPath);
+            if (running.Count == 0) return;
+            var names = string.Join(", ", running.Select(p => p.ProcessName).Distinct(StringComparer.OrdinalIgnoreCase));
+            throw new IOException($"{names} is running from {app.ExtractedPath}. Close it, then try again.");
+        }
+        catch (IOException) { throw; }
+        catch (Exception ex) { Logging.AppLogger.Warn("Could not check for running portable processes", ex); }
+    }
+
+    /// Applies the user's optional Windows integration after a portable app was extracted.
+    private static void ApplyPortableIntegration(TrackedApp app, string folder)
+    {
+        try
+        {
+            var exe = PortableIntegrationService.PrimaryExecutable(folder, app.FinalName);
+            if (app.GetSettingBool(PortableIntegrationService.StartMenuShortcutKey) && exe != null)
+                PortableIntegrationService.CreateStartMenuShortcut(app.FinalName, exe);
+            if (app.GetSettingBool(PortableIntegrationService.ShimsKey) && exe != null)
+            {
+                var shims = PortableIntegrationService.ShimsFolder(PortableIntegrationService.RootFor(folder));
+                var written = PortableIntegrationService.CreateShims(shims, Path.GetDirectoryName(exe) ?? folder,
+                    PortableIntegrationService.CliExecutables(folder, exe));
+                if (written.Count > 0) PortableIntegrationService.AddToUserPath(shims);
+            }
+        }
+        catch (Exception ex) { Logging.AppLogger.Warn("Portable integration failed", ex); }
+    }
+
+    /// Removes a portable app: its Start Menu shortcut, its shims, then the extracted folder.
+    /// Refused while the app is running. Returns true when the app is gone.
+    public static async Task<bool> UninstallPortableAsync(TrackedApp app)
+    {
+        var folder = app.ExtractedPath;
+        if (string.IsNullOrEmpty(folder)) return false;
+        var running = PortableLockCheck.BlockingProcesses(folder);
+        if (running.Count > 0)
+        {
+            Logging.AppLogger.Warn($"Uninstall of {app.FinalName} refused: {string.Join(", ", running.Select(p => p.ProcessName))} is running");
+            return false;
+        }
+        PortableIntegrationService.RemoveIntegration(app.FinalName, folder);
+        try
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+        catch (Exception ex)
+        {
+            Logging.AppLogger.Warn("Could not delete the portable app folder", ex);
+            return false;
+        }
+        app.ExtractedPath = null;
+        app.InstalledVersion = null;
+        app.InstalledVersionSource = null;
+        app.OsMatchedName = null;
+        await App.SaveAppsAsync().ConfigureAwait(false);
+        Updates.BackgroundUpdateService.Instance.NotifyAppsChanged();
+        Logging.AppLogger.Info($"Portable app {app.FinalName} removed from {folder}");
+        return true;
+    }
+
+    /// One-click rollback: opens the retained older installer for the app, if the cache still holds it.
+    public static bool Rollback(TrackedApp app)
+    {
+        var candidate = RollbackCandidate(app);
+        if (candidate == null) return false;
+        var entry = DownloadRegistry.TryBegin(app.Id, Path.GetFileName(candidate.Path), app.FinalName);
+        if (entry == null) return false;
+        try
+        {
+            LaunchInstaller(app, entry, candidate.Path);
+            Logging.AppLogger.Info($"Rollback installer for {app.FinalName} opened from {candidate.Path}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logging.AppLogger.Warn("Rollback installer could not be opened", ex);
+            entry.SetState(DownloadState.Failed, "could not open the retained installer");
+            return false;
+        }
     }
 
     /// The retained installer a rollback would use, if any (older than the file this release needs).

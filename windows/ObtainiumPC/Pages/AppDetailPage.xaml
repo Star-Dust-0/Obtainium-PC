@@ -71,6 +71,14 @@
                                   ToolTipService.ToolTip="Forget the recorded install so the app can be installed again">
                         <AppBarButton.Icon><FontIcon Glyph="&#xE777;"/></AppBarButton.Icon>
                     </AppBarButton>
+                    <AppBarButton x:Name="RollbackButton" Label="Rollback" Click="Rollback_Click" Visibility="Collapsed"
+                                  ToolTipService.ToolTip="Install the previous version kept in the download cache">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE7A7;"/></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="UninstallPortableButton" Label="Uninstall portable app" Click="UninstallPortable_Click" Visibility="Collapsed"
+                                  ToolTipService.ToolTip="Remove the extracted folder, its Start Menu shortcut and its CLI shims">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE74D;"/></AppBarButton.Icon>
+                    </AppBarButton>
                     <AppBarButton x:Name="TrackButton" Label="Disable tracking" Click="Track_Click">
                         <AppBarButton.Icon><FontIcon Glyph="&#xF140;"/></AppBarButton.Icon>
                     </AppBarButton>
