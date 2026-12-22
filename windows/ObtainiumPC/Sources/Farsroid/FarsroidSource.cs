@@ -19,7 +19,6 @@ public sealed class FarsroidSource : AppSourceBase
     public FarsroidSource(HttpClient? http = null)
     {
         _http = http ?? ObtainiumHttp.CreateClient();
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
     }
 
     public override string Name => "Farsroid";

@@ -30,7 +30,6 @@ public sealed class NeutronCodeSource : AppSourceBase
     private static HttpClient CreateDefaultClient()
     {
         var client = ObtainiumHttp.CreateClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
         return client;
     }
 

@@ -20,7 +20,6 @@ public sealed class ItchIoSource : AppSourceBase
     {
         // No automatic redirects: the flow manages cookies across steps.
         _http = http ?? ObtainiumHttp.CreateClient();
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
     }
 
     public override string Name => "itch.io";

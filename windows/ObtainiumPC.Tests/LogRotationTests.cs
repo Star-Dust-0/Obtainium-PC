@@ -17,6 +17,9 @@ public class LogRotationTests : IDisposable
     {
         AppLogger.MaxBytes = 2000;
         for (int i = 0; i < 60; i++) AppLogger.Info("entry " + i + new string('x', 80));
+        // Logging is queued to a background writer (it must never block the UI thread on disk I/O),
+        // so the assertions below wait for the queue to reach the file.
+        AppLogger.Flush();
         Assert.True(File.Exists(Path.Combine(_dir, "logs.previous.jsonl")));
         var current = new FileInfo(Path.Combine(_dir, "logs.jsonl"));
         Assert.True(current.Exists && current.Length <= 2000 + 400);

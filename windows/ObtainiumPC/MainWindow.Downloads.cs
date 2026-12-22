@@ -152,9 +152,12 @@ namespace ObtainiumPC
         /// Window.Close() does not raise AppWindow.Closing, so the caption Close button asks here first.
         private void RequestClose()
         {
-            if (_closeConfirmed) { Close(); return; }
+            // Window.Close() does not raise AppWindow.Closing, so Cleanup has to run here too: the
+            // caption Close button used to skip it and leave the tray icon, the UI-stall timer and
+            // the background check timer running in a dead process.
+            if (_closeConfirmed) { Cleanup(); Close(); return; }
             if (TrayActive) { AppWindow.Hide(); return; }
-            if (DownloadRegistry.ActiveCount == 0) { Close(); return; }
+            if (DownloadRegistry.ActiveCount == 0) { Cleanup(); Close(); return; }
             _ = ConfirmCloseAsync();
         }
 
@@ -169,7 +172,17 @@ namespace ObtainiumPC
 
         private void Cleanup()
         {
-            try { _tray?.Dispose(); Services.Notifications.Notifier.Shutdown(); } catch { }
+            try
+            {
+                _uiStallWatch?.Dispose();
+                _uiStallWatch = null;
+                Services.Updates.BackgroundUpdateService.Instance.Stop();
+                RemoveMinSizeSubclass();
+                _tray?.Dispose();
+                Services.Notifications.Notifier.Shutdown();
+                Services.Logging.AppLogger.Flush();
+            }
+            catch (Exception ex) { Services.Logging.AppLogger.Warn("Shutdown cleanup failed", ex); }
         }
 
         /// Explicit Exit (tray menu): always really exits, warning first when a download is running.

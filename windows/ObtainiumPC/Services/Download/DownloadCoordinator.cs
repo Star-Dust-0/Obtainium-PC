@@ -86,6 +86,7 @@ public static class DownloadCoordinator
         var proc = DownloadService.OpenInstaller(path);
         Logging.AppLogger.Info($"Installer {Path.GetFileName(path)} opened for {app.FinalName} in {launchClock.ElapsedMilliseconds} ms (process {(proc == null ? "none" : proc.Id.ToString())})");
         if (watch && !Updates.SelfUpdate.IsSelf(app)) _ = WatchInstallAsync(app, entry, proc);
+        else proc?.Dispose(); // nothing watches this handle: dispose it here or it leaks
     }
 
     private static readonly SemaphoreSlim InstallerGate = new(1, 1);
@@ -101,11 +102,15 @@ public static class DownloadCoordinator
             var proc = DownloadService.OpenInstaller(path);
             // The queue waits on the process below, so it (not the watcher) disposes the handle.
             if (!Updates.SelfUpdate.IsSelf(app)) _ = WatchInstallAsync(app, entry, proc, disposeProcess: false);
-            if (proc != null)
+            try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-                try { await proc.WaitForExitAsync(cts.Token); } catch { /* timed out or already gone: next one may start */ }
+                if (proc != null)
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+                    try { await proc.WaitForExitAsync(cts.Token); } catch { /* timed out or already gone: next one may start */ }
+                }
             }
+            finally { try { proc?.Dispose(); } catch { } }
         }
         finally { InstallerGate.Release(); }
     }

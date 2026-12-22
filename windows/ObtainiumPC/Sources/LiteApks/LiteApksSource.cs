@@ -20,7 +20,6 @@ public sealed class LiteApksSource : AppSourceBase
     public LiteApksSource(HttpClient? http = null)
     {
         _http = http ?? ObtainiumHttp.CreateClient();
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
     }
 
     public override string Name => "LiteAPKs";

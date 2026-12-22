@@ -42,7 +42,14 @@ public static class Notifier
 
     public static void Shutdown()
     {
+        // The static subscriptions kept this class (and the dispatcher it captured) alive, and a
+        // late registry event would still have tried to raise a notification after shutdown.
+        try { DownloadRegistry.ListChanged -= OnListChanged; } catch { }
+        try { if (_registered) AppNotificationManager.Default.NotificationInvoked -= OnInvoked; } catch { }
         try { if (_registered) AppNotificationManager.Default.Unregister(); } catch { }
+        _registered = false;
+        _ui = null;
+        lock (Tracked) Tracked.Clear();
     }
 
     /// <summary>Show a notification; failures are logged, never thrown.</summary>

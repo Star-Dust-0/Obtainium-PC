@@ -53,6 +53,14 @@ public sealed class BackgroundUpdateService
         if (App.Settings.CheckOnStart) _ = CheckAllAsync(manual: false);
     }
 
+    /// Stops the interval timer (app shutdown). A running DispatcherQueueTimer would otherwise keep
+    /// firing checks in a process that is closing.
+    public void Stop()
+    {
+        _started = false;
+        try { _timer.Stop(); } catch { }
+    }
+
     /// Applies a changed check interval right away instead of at the next start.
     public void ApplyInterval()
     {

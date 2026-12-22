@@ -11,15 +11,9 @@ namespace ObtainiumPC.Services.Download;
 /// </summary>
 public sealed class DownloadService
 {
-    private static readonly HttpClient Http = CreateClient();
-    private static readonly HttpClient NoRedirectHttp = CreateClient(allowAutoRedirect: false);
-
-    private static HttpClient CreateClient(bool allowAutoRedirect = true)
-    {
-        var client = ObtainiumHttp.CreateClient(allowAutoRedirect);
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
-        return client;
-    }
+    // Process-wide clients (see ObtainiumHttp): the User-Agent is set once on the shared client.
+    private static readonly HttpClient Http = ObtainiumHttp.CreateClient();
+    private static readonly HttpClient NoRedirectHttp = ObtainiumHttp.CreateClient(allowAutoRedirect: false);
 
     public static string DownloadDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ObtainiumPC");

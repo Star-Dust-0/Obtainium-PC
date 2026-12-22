@@ -43,6 +43,31 @@ public class DownloadRegistryTests
     }
 
     [Fact]
+    public void Ending_a_job_disposes_its_token_source_but_the_token_stays_usable()
+    {
+        var e = DownloadRegistry.TryBegin("app-d", "d.exe")!;
+        var token = e.Token;
+        DownloadRegistry.End(e);
+        // Late callbacks (a queued progress tick, an install check finishing afterwards) still read
+        // the token; reading it from a disposed source would throw ObjectDisposedException.
+        Assert.False(token.IsCancellationRequested);
+        Assert.False(e.CancelRequested);
+        e.Cancel(); // must not throw
+    }
+
+    [Fact]
+    public void Ending_a_job_raises_the_list_change_once()
+    {
+        var e = DownloadRegistry.TryBegin("app-once", "o.exe")!;
+        var raises = 0;
+        Action handler = () => Interlocked.Increment(ref raises);
+        DownloadRegistry.ListChanged += handler;
+        try { DownloadRegistry.End(e); }
+        finally { DownloadRegistry.ListChanged -= handler; }
+        Assert.Equal(1, raises);
+    }
+
+    [Fact]
     public void Ending_a_stale_entry_does_not_remove_a_newer_one()
     {
         var first = DownloadRegistry.TryBegin("app-s", "s.exe")!;

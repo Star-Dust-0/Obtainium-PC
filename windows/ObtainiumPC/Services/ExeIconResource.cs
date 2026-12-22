@@ -65,10 +65,11 @@ internal static class ExeIconResource
             h = LoadLibraryExW(path, IntPtr.Zero, LOAD_LIBRARY_AS_DATAFILE);
             if (h == IntPtr.Zero) return null;
             // First group icon by resource order (what Explorer shows is the lowest id/first name).
-            IntPtr first = IntPtr.Zero;
-            EnumResourceNamesW(h, RT_GROUP_ICON, (_, _, name, _) => { first = name; return false; }, IntPtr.Zero);
-            if (first == IntPtr.Zero) return null;
-            var grp = Read(h, RT_GROUP_ICON, first);
+            // The name pointer is only valid inside the callback: for string-named resources
+            // ("MAINICON" in Delphi, Qt, Inno Setup, Electron, Go) keeping it and calling
+            // FindResourceW afterwards reads freed memory (AccessViolation) or finds nothing.
+            byte[]? grp = null;
+            EnumResourceNamesW(h, RT_GROUP_ICON, (mod, type, name, _) => { grp = Read(mod, type, name); return false; }, IntPtr.Zero);
             if (grp == null || grp.Length < 6) return null;
             int count = BitConverter.ToUInt16(grp, 4);
             var entries = new List<(byte[] hdr, byte[] img)>();

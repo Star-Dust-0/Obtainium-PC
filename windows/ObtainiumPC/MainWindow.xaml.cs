@@ -59,12 +59,15 @@ namespace ObtainiumPC
         }
 
         // OverlappedPresenter has no min-size API in this SDK; clamp via
-        // WM_GETMINMAXINFO instead (DPI-scaled physical pixels).
-        private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-        private WndProcDelegate? _newWndProc;
-        private IntPtr _oldWndProc;
+        // WM_GETMINMAXINFO instead (DPI-scaled physical pixels). SetWindowSubclass, not
+        // SetWindowLongPtrW(GWLP_WNDPROC): the latter does not exist in 32-bit user32
+        // (EntryPointNotFoundException on win-x86) and cannot be removed safely.
+        private delegate IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data);
+        private SubclassProc? _subclassProc;
+        private IntPtr _hwnd;
+        private bool _subclassed;
         private const int WM_GETMINMAXINFO = 0x0024;
-        private const int GWLP_WNDPROC = -4;
+        private static readonly UIntPtr MinSizeSubclassId = (UIntPtr)0x0B1;
 
         private struct POINT { public int x; public int y; }
         private struct MINMAXINFO
@@ -78,12 +81,15 @@ namespace ObtainiumPC
 
         private void SetMinimumTrackSize()
         {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            _newWndProc = WndProc;
-            _oldWndProc = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_newWndProc));
+            if (_subclassed) return;
+            _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            _subclassProc = MinSizeWndProc;
+            _subclassed = SetWindowSubclass(_hwnd, _subclassProc, MinSizeSubclassId, UIntPtr.Zero);
+            if (!_subclassed)
+                Services.Logging.AppLogger.Warn("Minimum window size could not be applied (SetWindowSubclass failed)");
         }
 
-        private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+        private IntPtr MinSizeWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
         {
             if (msg == WM_GETMINMAXINFO)
             {
@@ -92,13 +98,24 @@ namespace ObtainiumPC
                 mmi.ptMinTrackSize = new POINT { x = (int)(700 * scale), y = (int)(480 * scale) };
                 Marshal.StructureToPtr(mmi, lParam, false);
             }
-            return CallWindowProcW(_oldWndProc, hWnd, msg, wParam, lParam);
+            return DefSubclassProc(hWnd, msg, wParam, lParam);
         }
 
-        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-        private static extern IntPtr SetWindowLongPtrW(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
-        [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
-        private static extern IntPtr CallWindowProcW(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        /// Removes the subclass: a stale proc pointer would be called after its delegate is gone.
+        private void RemoveMinSizeSubclass()
+        {
+            if (!_subclassed || _subclassProc == null) return;
+            try { RemoveWindowSubclass(_hwnd, _subclassProc, MinSizeSubclassId); } catch { }
+            _subclassed = false;
+            _subclassProc = null;
+        }
+
+        [DllImport("comctl32.dll", SetLastError = true)]
+        private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass, UIntPtr dwRefData);
+        [DllImport("comctl32.dll", SetLastError = true)]
+        private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass);
+        [DllImport("comctl32.dll")]
+        private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr hWnd);
 

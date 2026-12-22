@@ -18,8 +18,6 @@ namespace ObtainiumPC.Services.Notifications;
 internal sealed class TrayFlyoutMenu
 {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
     [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -32,7 +30,8 @@ internal sealed class TrayFlyoutMenu
         {
             var h = GetForegroundWindow(); var cls = new System.Text.StringBuilder(128); var ttl = new System.Text.StringBuilder(128);
             GetClassName(h, cls, 128); GetWindowText(h, ttl, 128); GetWindowThreadProcessId(h, out var pid);
-            string pn; try { pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { pn = "?"; }
+            string pn;
+            try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); pn = p.ProcessName; } catch { pn = "?"; }
             return $"foreground hwnd={h} class='{cls}' title='{ttl}' process={pn}({pid}) ownPid={Environment.ProcessId}";
         }
         catch (Exception e) { return "foreground unknown: " + e.Message; }
@@ -104,8 +103,8 @@ internal sealed class TrayFlyoutMenu
                 }
             };
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_host);
-            var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
-            SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)ex);
+            // 32-bit-safe: GetWindowLongPtrW does not exist in 32-bit user32.
+            Services.Native.WindowInterop.AddExtendedStyle(hwnd, WS_EX_LAYERED | WS_EX_TOOLWINDOW);
             SetLayeredWindowAttributes(hwnd, 0, 0, 2); // LWA_ALPHA, fully transparent host
         }
         var host = _host; var anchor = _anchor!;

@@ -13,6 +13,10 @@ namespace ObtainiumPC.Pages
     {
         private TrackedApp? _app;
 
+        /// Set by UnsubscribeAll. A callback queued before the page was torn down (a progress tick, an
+        /// install check finishing) must not touch a page that is no longer live.
+        private bool _isUnloaded;
+
         public AppDetailPage()
         {
             this.InitializeComponent();
@@ -30,11 +34,15 @@ namespace ObtainiumPC.Pages
                 BackButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, back);
                 Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(BackButton, back);
             };
+            // A page inside the Apps split view's DetailFrame is dropped without OnNavigatedFrom when
+            // the main frame navigates elsewhere; Unloaded is the event that always fires.
+            Unloaded += (_, _) => UnsubscribeAll();
         }
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _isUnloaded = false;
             Services.Download.DownloadRegistry.ListChanged -= OnRegistryListChanged;
             Services.Download.DownloadRegistry.ListChanged += OnRegistryListChanged;
             Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdatedElsewhere;
@@ -63,12 +71,31 @@ namespace ObtainiumPC.Pages
             {
                 await App.Updater.CheckAppAsync(_app.Url, _app.AdditionalSettings, _app);
                 await App.SaveAppsAsync();
+                if (_isUnloaded) return;
                 Render();
             }
             catch (Exception ex)
             {
                 Services.Logging.AppLogger.Warn($"Detail-page update check failed for {_app.FinalName}", ex);
             }
+        }
+
+        /// Called by AppsPage when the split view's detail pane is discarded: the page then has no
+        /// navigation event of its own.
+        internal void Detach() => UnsubscribeAll();
+
+        /// Detaches every static/global subscription. Idempotent, and safe to call twice (OnNavigatedFrom
+        /// and Unloaded both reach it).
+        private void UnsubscribeAll()
+        {
+            _isUnloaded = true;
+            try
+            {
+                Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdatedElsewhere;
+                Services.Download.DownloadRegistry.ListChanged -= OnRegistryListChanged;
+                DetachInFlightDownload();
+            }
+            catch (Exception ex) { Services.Logging.AppLogger.Warn("Detail page unsubscribe failed", ex); }
         }
 
         private async void SourceLink_Click(object sender, RoutedEventArgs e)
@@ -97,7 +124,7 @@ namespace ObtainiumPC.Pages
                 var headers = src?.GetDownloadRequestHeaders(url, app.Url, app.AdditionalSettings);
                 var size = await Services.Download.DownloadService.ProbeSizeAsync(url, pat, headers);
                 // Ignore a result for a different release or app than the one now shown.
-                if (size == null || _app != app || app.LatestVersion != version) return;
+                if (_isUnloaded || size == null || _app != app || app.LatestVersion != version) return;
                 app.RecordAssetSize(size.Value, assetUrl);
                 await App.SaveAppsAsync();
                 Render();
@@ -288,12 +315,17 @@ namespace ObtainiumPC.Pages
         private void OnAttachedChanged()
         {
             var entry = _attached;
-            if (entry != null) DispatcherQueue.TryEnqueue(() => ApplyDownloadProgress(entry));
+            if (entry != null) DispatcherQueue.TryEnqueue(() => { if (!_isUnloaded) ApplyDownloadProgress(entry); });
         }
 
         private void OnAttachedEnded()
         {
-            DispatcherQueue.TryEnqueue(() => { DetachInFlightDownload(); if (_app != null) Render(); });
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isUnloaded) return;
+                DetachInFlightDownload();
+                if (_app != null) Render();
+            });
         }
 
         private void ApplyDownloadProgress(Services.Download.DownloadEntry entry)
@@ -310,6 +342,7 @@ namespace ObtainiumPC.Pages
 
         private void OnRegistryListChanged() => DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isUnloaded) return;
             if (_app != null && Services.Download.DownloadRegistry.Get(_app.Id) != null && !ReferenceEquals(_attached, Services.Download.DownloadRegistry.Get(_app.Id)))
                 AttachInFlightDownload();
             // The independent install check confirmed the new version: show it (and the Update state) now.
@@ -324,7 +357,7 @@ namespace ObtainiumPC.Pages
         /// the stored app: show its new latest version, last-check time and Update state here too.
         private void OnAppsUpdatedElsewhere(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
         {
-            if (_app == null) return;
+            if (_isUnloaded || _app == null) return;
             var fresh = App.TrackedApps.FirstOrDefault(a => a.Id == _app.Id);
             if (fresh == null) return;
             _app = fresh;
@@ -333,9 +366,7 @@ namespace ObtainiumPC.Pages
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
-            Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdatedElsewhere;
-            Services.Download.DownloadRegistry.ListChanged -= OnRegistryListChanged;
-            DetachInFlightDownload();
+            UnsubscribeAll();
             base.OnNavigatedFrom(e);
         }
 

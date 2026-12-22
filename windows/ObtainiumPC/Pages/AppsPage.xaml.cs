@@ -122,6 +122,12 @@ namespace ObtainiumPC.Pages
         {
             this.InitializeComponent();
             Loaded += (_, _) => Services.Localization.Localizer.Apply(this);
+            // Safety net: the page can be unloaded without OnNavigatedFrom in the split view.
+            Unloaded += (_, _) =>
+            {
+                Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdated;
+                DetachDetailPane();
+            };
             SyncLayoutItems();
             // Removing or changing an app in the detail pane refreshes the list beside it.
             DetailFrame.Navigated += (_, _) => { if (_wide) ReloadRows(); };
@@ -151,7 +157,22 @@ namespace ObtainiumPC.Pages
         {
             _navigatedAway = true;
             Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdated;
+            DetachDetailPane();
             base.OnNavigatedFrom(e);
+        }
+
+        /// The split view's detail pane lives on its own frame: navigating the main frame away never
+        /// raises AppDetailPage.OnNavigatedFrom, so its subscriptions to the static download registry
+        /// and the background service would pin this page and its whole visual tree for the life of
+        /// the process (once per visit to Settings/AddApp/Logs).
+        private void DetachDetailPane()
+        {
+            try
+            {
+                if (DetailFrame.Content is AppDetailPage detail) detail.Detach();
+                else DetailFrame.Content = null;
+            }
+            catch (Exception ex) { Services.Logging.AppLogger.Warn("Detaching the detail pane failed", ex); }
         }
 
         // AppsUpdated can be raised from a background update check; Rows is bound to the
@@ -203,9 +224,10 @@ namespace ObtainiumPC.Pages
                 {
                     if (!sourceNameCache.TryGetValue(app.Url, out var srcName))
                     {
-                        string srcName2 = "";
-                        try { if (SourceCatalog.TryResolve(app.Url, App.Settings, out var src) && src != null) srcName2 = src.Name; } catch { }
-                        srcName = srcName2;
+                        // Host-name classification only: this runs per row on every keystroke, and
+                        // resolving a source just to read its name built the whole source object.
+                        srcName = SourceCatalog.TryGetSourceName(app.Url, null, out var resolvedName) && resolvedName != null
+                            ? resolvedName : "";
                         sourceNameCache[app.Url] = srcName;
                     }
                     if (!_filter.Matches(app, hasUpdate, srcName)) continue;
@@ -257,8 +279,8 @@ namespace ObtainiumPC.Pages
                     else
                     {
                         string? label = null;
-                        if (SourceCatalog.TryResolve(row.App.Url, App.Settings, out var src, row.App.OverrideSource) && src != null)
-                            label = src.Name;
+                        if (SourceCatalog.TryGetSourceName(row.App.Url, row.App.OverrideSource, out var groupedName))
+                            label = groupedName;
                         if (!groups.TryGetValue(label, out var l)) groups[label] = l = new List<AppRow>();
                         l.Add(row);
                     }
@@ -577,7 +599,7 @@ namespace ObtainiumPC.Pages
             }
             // Persist before handing over to our own installer (it closes this app).
             await App.SaveAppsAsync();
-            if (selfInstallPath != null) DownloadService.OpenInstaller(selfInstallPath);
+            if (selfInstallPath != null) { using var _ = DownloadService.OpenInstaller(selfInstallPath); }
             ReloadRows();
             ExitSelection();
             var summary = new ThemedContentDialog

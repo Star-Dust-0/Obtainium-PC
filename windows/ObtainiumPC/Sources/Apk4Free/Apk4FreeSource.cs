@@ -20,7 +20,6 @@ public sealed class Apk4FreeSource : AppSourceBase
     public Apk4FreeSource(HttpClient? http = null)
     {
         _http = http ?? ObtainiumHttp.CreateClient();
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
     }
 
     public override string Name => "Apk4Free";
