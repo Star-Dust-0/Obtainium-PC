@@ -40,6 +40,7 @@
     <Compile Include="..\ObtainiumPC\Services\Updates\UpdateHealthService.cs" Link="Services\UpdateHealthService.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\SelfUpdate.cs" Link="Services\SelfUpdate.cs" />
     <Compile Include="..\ObtainiumPC\Services\Detection\InstalledAppsService.cs" Link="Services\InstalledAppsService.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Detection\MsixPackages.cs" Link="Services\MsixPackages.cs" />
     <Compile Include="..\ObtainiumPC\Services\Detection\ManualInstallLink.cs" Link="Services\ManualInstallLink.cs" />
     <Compile Include="..\ObtainiumPC\Sources\AppSourceBase.cs" Link="Sources\AppSourceBase.cs" />
     <Compile Include="..\ObtainiumPC\Sources\SourceNames.cs" Link="Sources\SourceNames.cs" />

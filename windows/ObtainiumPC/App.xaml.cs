@@ -98,6 +98,8 @@ namespace ObtainiumPC
                 if (MainWindowInstance is MainWindow mw)
                     mw.DispatcherQueue.TryEnqueue(() => mw.ApplyLocalization());
             };
+            // Packaged apps (MSIX/AppX) are read through WinRT by the app; the service itself stays pure.
+            Services.Detection.InstalledAppsService.MsixReaderOverride ??= Services.Detection.MsixPackageReader.List;
             Store = new AppStore();
             Updater = new AppUpdateService(Settings);
             Services.Logging.AppLogger.PurgeOld();

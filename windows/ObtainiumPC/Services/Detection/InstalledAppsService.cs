@@ -52,6 +52,10 @@ public static class InstalledAppsService
         return new InstalledAppsProbe(Dedupe(results), ok);
     }
 
+    /// Injected by the app: the MSIX/AppX listing (WinRT) that is added to the registry results.
+    /// Kept as a delegate so this service stays free of WinRT and testable on any platform.
+    public static Func<IReadOnlyList<InstalledAppInfo>>? MsixReaderOverride;
+
     public static IReadOnlyList<InstalledAppInfo> ListInstalledApps()
     {
         var reader = ReaderOverride;
@@ -68,6 +72,13 @@ public static class InstalledAppsService
                 ReadHive(Hklm64, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", results);
                 ReadHive(Hklm64, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", results);
                 ReadHive(Hkcu64, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", results);
+            }
+            // Packaged apps live outside the registry: MSIX/AppX releases are matched here. This runs
+            // for every listing path, including an injected registry reader.
+            if (MsixReaderOverride is { } msix)
+            {
+                try { results.AddRange(msix()); }
+                catch (Exception e) { Logging.AppLogger.Warn("MSIX listing failed; registry results kept", e); }
             }
             _cache = Dedupe(results); _cacheAt = DateTimeOffset.Now;
             return _cache;
