@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 
 namespace ObtainiumPC.Services.Download;
@@ -60,9 +61,18 @@ public static class ZipExtractionService
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), RootFolderName);
 
     /// The folder name for a zip: its file name without the extension, made safe for Windows.
-    public static string FolderNameFor(string zipPath)
+    /// <summary>Archive extensions that name the folder, longest first so ".tar.gz" is not read as ".gz".</summary>
+    private static readonly string[] ArchiveExtensions = { ".tar.gz", ".tgz", ".tar", ".zip" };
+
+    public static string FolderNameFor(string archivePath)
     {
-        var name = Path.GetFileNameWithoutExtension(zipPath) ?? "";
+        var name = Path.GetFileName(archivePath) ?? "";
+        foreach (var extension in ArchiveExtensions)
+            if (name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                name = name[..^extension.Length];
+                break;
+            }
         foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         name = name.Trim().TrimEnd('.', ' ');
         if (name.Length == 0) name = "app";
@@ -150,7 +160,7 @@ public static class ZipExtractionService
     internal static bool IsUserEditable(string rel) =>
         Array.Exists(UserEditableExtensions, e => rel.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 
-    public static ExtractionResult Extract(string zipPath, string? rootOverride = null, CancellationToken ct = default, string? ownerId = null, string? folderName = null)
+    public static ExtractionResult Extract(string archivePath, string? rootOverride = null, CancellationToken ct = default, string? ownerId = null, string? folderName = null)
     {
         var root = rootOverride ?? DefaultRoot();
         var usedFallback = false;
@@ -168,60 +178,58 @@ public static class ZipExtractionService
                 + "Create that folder yourself or run Obtainium-PC once as administrator, then try again.", ex);
         }
 
-        var target = ChooseTarget(root, zipPath, ownerId, folderName);
+        var target = ChooseTarget(root, archivePath, ownerId, folderName);
         var staging = Path.Combine(root, ".staging-" + Guid.NewGuid().ToString("N"));
         try
         {
-            using var archive = ZipFile.OpenRead(zipPath);
-            // Skip directory entries and macOS resource-fork clutter.
-            var files = archive.Entries
-                .Where(e => e.Name.Length > 0
-                    && !e.FullName.Replace('\\', '/').StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (files.Count == 0) throw new InvalidDataException("The zip file is empty.");
-
-            if (files.Count > MaxFileCount)
-                throw new InvalidDataException("The zip contains too many files (" + files.Count + ").");
-            var declared = files.Sum(f => f.Length);
-            if (declared > MaxTotalBytes)
-                throw new InvalidDataException("The zip is too large when extracted (" + DownloadTexts.Bytes(declared) + ").");
-            EnsureFreeSpace(root, declared);
-
-            var prefix = CommonRootFolder(files.Select(f => f.FullName));
+            if (archivePath.EndsWith(".7z", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("7-Zip archives are not supported yet. Use the .zip release of this app.");
+            var tarGz = archivePath.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
+                || archivePath.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
             Directory.CreateDirectory(staging);
-            var stagingFull = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
-            var written = 0;
-            long actual = 0;
-            foreach (var entry in files)
+            var writer = new StagingWriter(staging, ct);
+            if (tarGz)
             {
-                ct.ThrowIfCancellationRequested();
-                var rel = entry.FullName.Replace('\\', '/').TrimStart('/');
-                if (prefix.Length > 0) rel = rel.Substring(prefix.Length);
-                if (rel.Length == 0) continue;
-                var dest = Path.GetFullPath(Path.Combine(staging, rel.Replace('/', Path.DirectorySeparatorChar)));
-                // Zip-slip: an entry such as "..\..\x" or "C:\x" must never leave the staging folder.
-                if (!dest.StartsWith(stagingFull, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The zip contains an unsafe path: " + entry.FullName);
-                foreach (var seg in rel.Split('/', StringSplitOptions.RemoveEmptyEntries))
-                    if (!IsSafeSegment(seg))
-                        throw new InvalidDataException("The zip contains an unsafe name: " + entry.FullName);
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                // Copy by hand and count the real bytes: the sizes declared in a zip header can lie.
-                using (var src = entry.Open())
-                using (var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+                // A tar.gz cannot be listed without reading it, so the limits are enforced while writing.
+                using var file = File.OpenRead(archivePath);
+                using var gzip = new GZipStream(file, CompressionMode.Decompress);
+                using var reader = new TarReader(gzip);
+                TarEntry? entry;
+                while ((entry = reader.GetNextEntry()) != null)
                 {
-                    var buf = new byte[81920];
-                    int n;
-                    while ((n = src.Read(buf, 0, buf.Length)) > 0)
-                    {
-                        actual += n;
-                        if (actual > MaxTotalBytes)
-                            throw new InvalidDataException("The zip expands beyond the allowed size.");
-                        dst.Write(buf, 0, n);
-                    }
+                    ct.ThrowIfCancellationRequested();
+                    if (entry.EntryType is TarEntryType.Directory) continue;
+                    if (entry.DataStream == null) continue;
+                    writer.Write(entry.Name, entry.Length, entry.DataStream, prefix: string.Empty);
                 }
-                written++;
+                if (writer.FileCount == 0) throw new InvalidDataException("The archive is empty.");
+                FlattenSingleRoot(staging);
             }
+            else
+            {
+                using var archive = ZipFile.OpenRead(archivePath);
+                // Skip directory entries and macOS resource-fork clutter.
+                var files = archive.Entries
+                    .Where(e => e.Name.Length > 0
+                        && !e.FullName.Replace('\\', '/').StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (files.Count == 0) throw new InvalidDataException("The zip file is empty.");
+
+                if (files.Count > MaxFileCount)
+                    throw new InvalidDataException("The zip contains too many files (" + files.Count + ").");
+                var declared = files.Sum(f => f.Length);
+                if (declared > MaxTotalBytes)
+                    throw new InvalidDataException("The zip is too large when extracted (" + DownloadTexts.Bytes(declared) + ").");
+                EnsureFreeSpace(root, declared);
+
+                var prefix = CommonRootFolder(files.Select(f => f.FullName));
+                foreach (var entry in files)
+                {
+                    using var src = entry.Open();
+                    writer.Write(entry.FullName, entry.Length, src, prefix);
+                }
+            }
+            var written = writer.FileCount;
 
             MarkFromInternet(staging);
             var stagingRoot = Path.GetFullPath(staging);
@@ -241,6 +249,73 @@ public static class ZipExtractionService
             try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
             catch { /* leftover staging folder is harmless */ }
         }
+    }
+
+    /// <summary>
+    /// Writes archive entries into the staging folder under the same guards for every format:
+    /// zip-slip, Windows-unsafe names, the file-count cap and the real-byte cap (header sizes can lie).
+    /// </summary>
+    private sealed class StagingWriter
+    {
+        private readonly string _stagingFull;
+        private readonly CancellationToken _ct;
+        private long _bytes;
+
+        public StagingWriter(string staging, CancellationToken ct)
+        {
+            _stagingFull = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
+            _ct = ct;
+        }
+
+        public int FileCount { get; private set; }
+
+        public void Write(string fullName, long declaredLength, Stream data, string prefix)
+        {
+            _ct.ThrowIfCancellationRequested();
+            var rel = fullName.Replace('\\', '/').TrimStart('/');
+            if (rel.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)) return;
+            if (prefix.Length > 0 && rel.StartsWith(prefix, StringComparison.Ordinal))
+                rel = rel.Substring(prefix.Length);
+            if (rel.Length == 0) return;
+            if (++FileCount > MaxFileCount)
+                throw new InvalidDataException("The archive contains too many files.");
+            var dest = Path.GetFullPath(Path.Combine(_stagingFull, rel.Replace('/', Path.DirectorySeparatorChar)));
+            // Zip-slip: an entry such as "..\..\x" or "C:\x" must never leave the staging folder.
+            if (!dest.StartsWith(_stagingFull, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The archive contains an unsafe path: " + fullName);
+            foreach (var seg in rel.Split('/', StringSplitOptions.RemoveEmptyEntries))
+                if (!IsSafeSegment(seg))
+                    throw new InvalidDataException("The archive contains an unsafe name: " + fullName);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
+            var buf = new byte[81920];
+            int n;
+            while ((n = data.Read(buf, 0, buf.Length)) > 0)
+            {
+                _bytes += n;
+                if (_bytes > MaxTotalBytes)
+                    throw new InvalidDataException("The archive expands beyond the allowed size.");
+                dst.Write(buf, 0, n);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A tar.gz cannot be flattened while it streams, so a single wrapping folder is removed afterwards:
+    /// the program ends up directly in the target folder, the same layout a zip gets.
+    /// </summary>
+    private static void FlattenSingleRoot(string staging)
+    {
+        var entries = Directory.GetFileSystemEntries(staging);
+        if (entries.Length != 1 || !Directory.Exists(entries[0])) return;
+        var inner = entries[0];
+        foreach (var item in Directory.GetFileSystemEntries(inner))
+        {
+            var dest = Path.Combine(staging, Path.GetFileName(item));
+            if (Directory.Exists(item)) Directory.Move(item, dest);
+            else File.Move(item, dest);
+        }
+        Directory.Delete(inner, recursive: true);
     }
 
     /// Test hook: throw after this many files were moved in, to exercise rollback.
