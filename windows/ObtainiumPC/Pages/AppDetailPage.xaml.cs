@@ -262,6 +262,25 @@ namespace ObtainiumPC.Pages
         {
             var selected = -1;
             var panel = new StackPanel { Spacing = 4 };
+            // Release notes and how big this update is, shown before the file is picked.
+            var change = Services.Versioning.VersionChangeClassifier.Classify(_app?.InstalledVersion, _app?.LatestVersion);
+            var changeLabel = Services.Versioning.VersionChangeClassifier.Describe(change);
+            if (changeLabel.Length > 0)
+                panel.Children.Add(new TextBlock
+                {
+                    Text = changeLabel + (_app?.InstalledVersion is { Length: > 0 } from && _app.LatestVersion is { Length: > 0 } to
+                        ? ": " + from + " -> " + to : ""),
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Margin = new Thickness(0, 0, 0, 6),
+                });
+            var notes = _app?.ChangeLog;
+            if (!string.IsNullOrWhiteSpace(notes))
+            {
+                var notesView = new ScrollViewer { MaxHeight = 200, Margin = new Thickness(0, 0, 0, 10), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                try { notesView.Content = Services.MarkdownRenderer.Render(notes!); }
+                catch { notesView.Content = new TextBlock { Text = notes, TextWrapping = TextWrapping.Wrap }; }
+                panel.Children.Add(notesView);
+            }
             var radios = new List<RadioButton>();
             for (var i = 0; i < assets.Count; i++)
             {
