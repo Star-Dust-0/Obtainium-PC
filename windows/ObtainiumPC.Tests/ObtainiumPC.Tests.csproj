@@ -102,4 +102,10 @@
     <Compile Include="..\ObtainiumPC\Sources\VivoAppStore\VivoAppStoreSource.cs" Link="Sources\VivoAppStoreSource.cs" />
     <Compile Include="..\ObtainiumPC\Pages\ThemeLookupCore.cs" Link="Pages\ThemeLookupCore.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Fixtures\*.7z" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

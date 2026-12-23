@@ -62,7 +62,7 @@ public static class ZipExtractionService
 
     /// The folder name for a zip: its file name without the extension, made safe for Windows.
     /// <summary>Archive extensions that name the folder, longest first so ".tar.gz" is not read as ".gz".</summary>
-    private static readonly string[] ArchiveExtensions = { ".tar.gz", ".tgz", ".tar", ".zip" };
+    private static readonly string[] ArchiveExtensions = { ".tar.gz", ".tgz", ".tar", ".7z", ".zip" };
 
     public static string FolderNameFor(string archivePath)
     {
@@ -182,13 +182,26 @@ public static class ZipExtractionService
         var staging = Path.Combine(root, ".staging-" + Guid.NewGuid().ToString("N"));
         try
         {
-            if (archivePath.EndsWith(".7z", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("7-Zip archives are not supported yet. Use the .zip release of this app.");
+            var sevenZip = archivePath.EndsWith(".7z", StringComparison.OrdinalIgnoreCase);
             var tarGz = archivePath.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
                 || archivePath.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
             Directory.CreateDirectory(staging);
             var writer = new StagingWriter(staging, ct);
-            if (tarGz)
+            if (sevenZip)
+            {
+                // SharpCompress reads .7z; the entries go through the same staging writer, so the
+                // zip-slip, unsafe-name and size/count limits apply exactly as they do for a zip.
+                using var archive = SharpCompress.Archives.ArchiveFactory.OpenArchive(archivePath);
+                foreach (var entry in archive.Entries)
+                {
+                    if (entry.IsDirectory || entry.Key == null) continue;
+                    using var stream = entry.OpenEntryStream();
+                    writer.Write(entry.Key, entry.Size, stream, prefix: string.Empty);
+                }
+                if (writer.FileCount == 0) throw new InvalidDataException("The archive is empty.");
+                FlattenSingleRoot(staging);
+            }
+            else if (tarGz)
             {
                 // A tar.gz cannot be listed without reading it, so the limits are enforced while writing.
                 using var file = File.OpenRead(archivePath);

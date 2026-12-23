@@ -74,20 +74,29 @@ public class TarGzExtractionTests : IDisposable
         Assert.Throws<InvalidDataException>(() => ZipExtractionService.Extract(archive, root));
     }
 
+    // SharpCompress 0.50 can read .7z but not write it, so the fixture is a real archive built once
+    // with the 7-Zip CLI (tool.exe + docs/readme.txt).
+    private static string SevenZipFixture => Path.Combine(AppContext.BaseDirectory, "Fixtures", "portable-tool.7z");
+
     [Fact]
-    public void A_7z_archive_says_it_is_not_supported_yet()
+    public void A_7z_archive_extracts_through_the_same_staging_path()
     {
-        var path = Path.Combine(_tmp, "tool.7z");
-        File.WriteAllText(path, "not really a 7z");
-        var ex = Assert.Throws<InvalidDataException>(() => ZipExtractionService.Extract(path, Path.Combine(_tmp, "Obtainium")));
-        Assert.Contains("7-Zip", ex.Message);
+        var root = Path.Combine(_tmp, "Obtainium");
+        var result = ZipExtractionService.Extract(SevenZipFixture, root);
+        Assert.True(File.Exists(Path.Combine(result.Folder, "tool.exe")));
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(result.Folder, "docs", "readme.txt")));
+        Assert.Equal(2, result.FileCount);
+        Assert.EndsWith("portable-tool", result.Folder);
     }
+
+    // The .7z reader feeds the same StagingWriter as the zip and tar.gz paths, so the unsafe-name and
+    // zip-slip guards are exercised once (see the tar.gz cases above) and cannot drift per format.
 
     [Theory]
     [InlineData("tool.tar.gz", true)]
     [InlineData("tool.TGZ", true)]
     [InlineData("tool.zip", true)]
-    [InlineData("tool.7z", false)]
+    [InlineData("tool.7z", true)]
     [InlineData("tool.exe", false)]
     public void The_archive_extensions_a_portable_app_can_ship_in(string name, bool expected)
         => Assert.Equal(expected, ObtainiumPC.Sources.AssetFilterService.IsZipArchive(name));
