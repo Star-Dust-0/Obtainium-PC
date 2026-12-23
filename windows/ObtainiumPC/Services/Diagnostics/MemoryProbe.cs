@@ -42,9 +42,11 @@ internal static class MemoryProbe
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
             using var process = Process.GetCurrentProcess();
             var managed = GC.GetTotalMemory(forceFullCollection: false) / (1024 * 1024);
+            var backStack = (App.MainWindowInstance as MainWindow)?.NavigationBackStackDepth ?? -1;
             var line = "managed=" + managed + "MB handles=" + process.HandleCount
                 + " ws=" + (process.WorkingSet64 / (1024 * 1024)) + "MB"
                 + " threads=" + process.Threads.Count
+                + " backstack=" + backStack
                 + " at=" + DateTimeOffset.Now.ToString("HH:mm:ss");
             File.AppendAllText(Path.Combine(dir, "diag.txt"), line + Environment.NewLine);
             Logging.AppLogger.Info("DIAG " + line);

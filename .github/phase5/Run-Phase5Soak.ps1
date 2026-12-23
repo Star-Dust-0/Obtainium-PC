@@ -206,6 +206,32 @@ if ($final -and $final -match 'handles=(\d+)') {
   }
 } else { Fail "the app never reported a settled measurement (is OBTAINIUM_DIAG=1 set and diag.txt written?)" }
 
+# ---- experiment A: one view only, same number of navigations --------------
+# If growth per navigation is the same as with four views, the cost belongs to navigating at all
+# (framework-level). If it stays flat, the four-view run was paying per page type.
+$appsOnly = Find-AnyByName @('Apps', 'All apps')
+$singleStart = Get-Sample $proc
+Measure-InApp 'experiment A start' | Out-Null
+for ($i = 0; $i -lt $Cycles; $i++) {
+  Invoke-Element $appsOnly | Out-Null
+  Start-Sleep -Milliseconds 250
+  if (($i + 1) % 20 -eq 0) { Measure-InApp "experiment A after $($i + 1) single-view navigations" | Out-Null }
+}
+$singleEnd = Get-Sample $proc
+Note "experiment A: handles $($singleStart.Handles) -> $($singleEnd.Handles) over $Cycles single-view navigations"
+
+# ---- experiment C: does hiding the window release native surfaces? --------
+$beforeHide = Get-Sample $proc
+try {
+  $script:AppWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Minimized)
+  Start-Sleep -Seconds 6
+  $minimized = Get-Sample $proc
+  Note "experiment C: handles $($beforeHide.Handles) -> $($minimized.Handles) minimized, ws $($beforeHide.WorkingSetMb) -> $($minimized.WorkingSetMb) MB"
+  $script:AppWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+  Start-Sleep -Seconds 3
+  Measure-InApp 'experiment C after restore' | Out-Null
+} catch { Note "experiment C could not minimize the window: $_" }
+
 # ---- phase 2: update-check cycles ----------------------------------------
 $appsEl = Find-AnyByName @('Apps', 'All apps'); Invoke-Element $appsEl | Out-Null
 $checkEl = Find-AnyByName @('Check for updates', 'Check updates', 'Check all')

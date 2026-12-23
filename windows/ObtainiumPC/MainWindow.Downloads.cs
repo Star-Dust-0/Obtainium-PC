@@ -247,6 +247,12 @@ namespace ObtainiumPC
             }
         }
 
+        /// <summary>Diagnostics only (Phase 5 soak): how many entries the navigation frame keeps.</summary>
+        internal int NavigationBackStackDepth
+        {
+            get { try { return ContentFrame.BackStack.Count; } catch { return -1; } }
+        }
+
         private bool TrayActive => App.Settings.TrayIcon && _tray?.IsVisible == true && !Services.Notifications.TrayIcon.SessionEnding;
 
         /// A second launch (Start menu, shortcut) is redirected to this instance; bring the window back
