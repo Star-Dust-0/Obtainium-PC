@@ -26,6 +26,9 @@ public sealed class DownloadEntry
     public DownloadEntry(string appId, string fileName, string? appName = null)
     {
         AppId = appId; FileName = fileName; AppName = appName ?? appId;
+        // Captured once: reading Token from a disposed source throws, and a late callback (queued
+        // progress, an install check finishing after the job ended) still asks for it.
+        Token = _cts.Token;
     }
 
     public string AppId { get; }
@@ -39,7 +42,7 @@ public sealed class DownloadEntry
     public KeyValuePair<string, string>? Asset { get; set; }
     public DateTimeOffset StartedAt { get; } = DateTimeOffset.Now;
     public DateTimeOffset? FinishedAt { get; private set; }
-    public CancellationToken Token => _cts.Token;
+    public CancellationToken Token { get; }
     public bool CancelRequested => _cts.IsCancellationRequested;
     public (long Received, long? Total) Snapshot { get { lock (this) return (_received, _total); } }
     /// What the job is doing after the last byte arrived and before it ends ("Checking the file..."); null while bytes are still coming.
@@ -57,15 +60,16 @@ public sealed class DownloadEntry
         Changed?.Invoke();
     }
 
-    internal void Report(long received, long? total)
+    internal bool Report(long received, long? total)
     {
         // A report queued earlier can be delivered after the final one: never move backwards.
-        lock (this) { if (received < _received) return; _received = received; _total = total; }
+        lock (this) { if (received < _received) return false; _received = received; _total = total; }
         // Progress arrives per 80 KB read; the UI needs a few updates per second.
         var now = Environment.TickCount64;
-        if (now - Interlocked.Read(ref _lastRaiseTicks) < 150) return;
+        if (now - Interlocked.Read(ref _lastRaiseTicks) < 150) return false;
         Interlocked.Exchange(ref _lastRaiseTicks, now);
         Changed?.Invoke();
+        return true;
     }
 
     /// The last progress report of a transfer. Unlike Report it always raises Changed: the 150 ms throttle
@@ -99,6 +103,8 @@ public sealed class DownloadEntry
         FinishedAt = DateTimeOffset.Now;
         Changed?.Invoke();
         Ended?.Invoke();
+        // The job is over: dispose the source so its registrations are not rooted for the process life.
+        try { _cts.Dispose(); } catch { }
     }
 }
 
@@ -142,7 +148,8 @@ public static class DownloadRegistry
         lock (Gate) return Active.TryGetValue(appId, out var e) ? e : null;
     }
 
-    public static void Report(DownloadEntry? entry, long received, long? total) => entry?.Report(received, total);
+    /// Returns true when the report passed the per-entry throttle (the caller may then update the UI).
+    public static bool Report(DownloadEntry? entry, long received, long? total) => entry?.Report(received, total) ?? false;
 
     /// Ends the job with a final state; it moves to the finished list.
     public static void End(DownloadEntry? entry, DownloadState state = DownloadState.Saved, string? message = null)
@@ -157,8 +164,9 @@ public static class DownloadRegistry
                 if (History.Count > HistoryLimit) History.RemoveRange(HistoryLimit, History.Count - HistoryLimit);
             }
         }
+        // Finish raises Changed, which every entry from TryBegin forwards to ListChanged: a second
+        // raise here rebuilt the strip and the flyout twice for each finished download.
         entry.Finish(state, message);
-        ListChanged?.Invoke();
     }
 
     public static IReadOnlyList<DownloadEntry> ActiveEntries()

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using ObtainiumPC.Services.Http;
 
@@ -9,17 +10,23 @@ namespace ObtainiumPC.Services.Download;
 /// Installer launching is always interactive (the OS shows its own prompt);
 /// silent/unattended install modes are a separate, explicitly gated feature.
 /// </summary>
+/// <summary>
+/// Progress sink that runs the handler on the reporting (background) thread. <see cref="Progress{T}"/>
+/// captures the creating thread's SynchronizationContext and posts every report to it, so a download
+/// delivered 80 KB chunks to the UI thread; the registry's own 150 ms throttle then filtered them there.
+/// </summary>
+internal sealed class DirectProgress<T> : IProgress<T>
+{
+    private readonly Action<T> _handler;
+    public DirectProgress(Action<T> handler) => _handler = handler;
+    public void Report(T value) => _handler(value);
+}
+
 public sealed class DownloadService
 {
-    private static readonly HttpClient Http = CreateClient();
-    private static readonly HttpClient NoRedirectHttp = CreateClient(allowAutoRedirect: false);
-
-    private static HttpClient CreateClient(bool allowAutoRedirect = true)
-    {
-        var client = ObtainiumHttp.CreateClient(allowAutoRedirect);
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
-        return client;
-    }
+    // Process-wide clients (see ObtainiumHttp): the User-Agent is set once on the shared client.
+    private static readonly HttpClient Http = ObtainiumHttp.CreateClient();
+    private static readonly HttpClient NoRedirectHttp = ObtainiumHttp.CreateClient(allowAutoRedirect: false);
 
     public static string DownloadDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ObtainiumPC");
@@ -64,11 +71,11 @@ public sealed class DownloadService
         {
             try
             {
-                return await DownloadOnceAsync(url, fileName, progress, personalAccessToken, extraHeaders, verifyBeforePromote, ct, subFolder);
+                return await DownloadOnceAsync(url, fileName, progress, personalAccessToken, extraHeaders, verifyBeforePromote, ct, subFolder).ConfigureAwait(false);
             }
             catch (Exception e) when (attempt < _retries && IsRetryable(e, ct))
             {
-                await Task.Delay(_retryDelay, ct);
+                await Task.Delay(_retryDelay, ct).ConfigureAwait(false);
             }
         }
     }
@@ -88,9 +95,34 @@ public sealed class DownloadService
         var dir = string.IsNullOrEmpty(subFolder) ? DownloadDir : Path.Combine(DownloadDir, Sanitize(subFolder));
         Directory.CreateDirectory(dir);
         var target = Path.Combine(dir, Sanitize(fileName));
-        using var res = await SendFollowingRedirectsAsync(HttpMethod.Get, url, personalAccessToken, extraHeaders, ct);
+        var part = target + ".part";
+        var metaPath = part + ".meta";
+        // Resume: an earlier attempt's .part plus its sidecar can be continued with a Range request,
+        // as long as the sidecar proves it belongs to this URL and carries a validator.
+        var existingBytes = File.Exists(part) ? new FileInfo(part).Length : 0;
+        var priorMeta = ReadMeta(metaPath);
+        var wantResume = ResumePlanner.CanResume(priorMeta, url, existingBytes) && ResumePlanner.IfRange(priorMeta) != null;
+        using var res = await SendFollowingRedirectsAsync(HttpMethod.Get, url, personalAccessToken, extraHeaders, ct,
+            rangeFrom: wantResume ? existingBytes : null,
+            ifRange: wantResume ? ResumePlanner.IfRange(priorMeta) : null).ConfigureAwait(false);
+        if (wantResume && res.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            // The offset is past the server's file: this partial file is not usable.
+            TryDelete(part); TryDelete(metaPath);
+            throw new IOException("The partial download does not match the server's file; starting over.");
+        }
         res.EnsureSuccessStatusCode();
-        var total = res.Content.Headers.ContentLength;
+        var contentRange = res.Content.Headers.ContentRange;
+        var append = wantResume
+            && ResumePlanner.Decide(res.StatusCode) == ResumeAction.Append
+            && ResumePlanner.ContentRangeStartsAt(contentRange?.ToString(), existingBytes);
+        if (wantResume && !append)
+            Logging.AppLogger.Info($"Server did not continue the partial download of {fileName}; restarting from zero");
+        long received = append ? existingBytes : 0;
+        var total = append
+            ? (contentRange?.Length ?? (res.Content.Headers.ContentLength is { } remaining ? existingBytes + remaining : null))
+            : res.Content.Headers.ContentLength;
+        WriteMeta(metaPath, new PartMeta(url, res.Headers.ETag?.Tag, res.Content.Headers.LastModified?.ToString("R"), total));
         // Release-asset API metadata (JSON) is never an installer.
         if (mediaType0(res) is { } mt0 && mt0.Contains("json", StringComparison.OrdinalIgnoreCase)
             && !fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
@@ -103,42 +135,67 @@ public sealed class DownloadService
         // Stream into <name>.part and move into place only after the checks pass: a
         // dropped connection, cancel or bad payload never leaves a partial file under the
         // installer's real name, and never destroys an earlier good download of it.
-        var part = target + ".part";
-        long received = 0;
         try
         {
-            await using (var input = await res.Content.ReadAsStreamAsync(ct))
-            await using (var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
+            await using (var input = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var output = new FileStream(part, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
             {
+                if (append) progress?.Report((received, total)); // show the offset we resumed from
                 var buffer = new byte[81920];
                 int read;
                 while ((read = await input.ReadAsync(buffer, ct)) > 0)
                 {
-                    await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     received += read;
                     progress?.Report((received, total));
                 }
-                await output.FlushAsync(ct);
+                await output.FlushAsync(ct).ConfigureAwait(false);
             }
-            VerifyDownloaded(part, fileName, received, total);
+            // Hashing, PE checks and the final move are CPU/disk work: never on the UI thread.
+            await Task.Run(() => VerifyDownloaded(part, fileName, received, total), ct).ConfigureAwait(false);
             // e.g. the release SHA-256 check: runs on the .part file, so a wrong-hash
             // download is discarded before it can replace an earlier good installer.
             var phaseClock = System.Diagnostics.Stopwatch.StartNew();
-            if (verifyBeforePromote != null) await verifyBeforePromote(part);
+            if (verifyBeforePromote != null) await verifyBeforePromote(part).ConfigureAwait(false);
             var checkedMs = phaseClock.ElapsedMilliseconds;
             phaseClock.Restart();
-            File.Move(part, target, overwrite: true);
+            await Task.Run(() => File.Move(part, target, overwrite: true), ct).ConfigureAwait(false);
+            TryDelete(metaPath);
             Logging.AppLogger.Info($"Download {fileName}: checked in {checkedMs} ms, moved into place in {phaseClock.ElapsedMilliseconds} ms");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // An explicit cancel means "start over next time": nothing to resume.
+            TryDelete(part); TryDelete(metaPath);
+            throw;
+        }
+        catch (InvalidDataException)
+        {
+            // Terminal: the payload is wrong (metadata page, truncated file, checksum mismatch).
+            TryDelete(part); TryDelete(metaPath);
+            throw;
         }
         catch
         {
-            TryDelete(part);
+            // A transient failure keeps .part + .meta so the retry continues with a Range request.
             throw;
         }
         return target;
     }
 
     private static string? mediaType0(HttpResponseMessage res) => res.Content.Headers.ContentType?.MediaType;
+
+    private static PartMeta? ReadMeta(string path)
+    {
+        try { return File.Exists(path) ? PartMeta.Parse(File.ReadAllText(path)) : null; }
+        catch { return null; }
+    }
+
+    private static void WriteMeta(string path, PartMeta meta)
+    {
+        // The sidecar is an optimisation: failing to write it must never fail the download.
+        try { File.WriteAllText(path, meta.ToJson()); } catch { }
+    }
 
     /// GitHub release-asset API URLs (api.github.com/.../releases/assets/ID) answer with
     /// JSON metadata unless the request asks for the binary, with or without a token.
@@ -151,7 +208,7 @@ public sealed class DownloadService
         {
             try
             {
-                using var res = await SendFollowingRedirectsAsync(method, url, personalAccessToken, extraHeaders, ct);
+                using var res = await SendFollowingRedirectsAsync(method, url, personalAccessToken, extraHeaders, ct).ConfigureAwait(false);
                 if (!res.IsSuccessStatusCode) continue;
                 var len = res.Content.Headers.ContentLength;
                 if (len is > 0) return len;
@@ -168,7 +225,8 @@ public sealed class DownloadService
     /// https to http downgrade is refused.
     internal static async Task<HttpResponseMessage> SendFollowingRedirectsAsync(
         HttpMethod method, string url, string? personalAccessToken,
-        IReadOnlyDictionary<string, string>? extraHeaders, CancellationToken ct)
+        IReadOnlyDictionary<string, string>? extraHeaders, CancellationToken ct,
+        long? rangeFrom = null, string? ifRange = null)
     {
         var originalHost = new Uri(url).Host;
         var current = url;
@@ -179,7 +237,11 @@ public sealed class DownloadService
             var headers = string.Equals(currentUri.Host, originalHost, StringComparison.OrdinalIgnoreCase) ? extraHeaders : null;
             using var req = BuildRequest(current, token, headers);
             req.Method = method;
-            var res = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            // Range survives every hop: release assets redirect to a CDN host that must continue the
+            // same transfer, and If-Range stops it from mixing two different files.
+            if (rangeFrom is > 0) req.Headers.TryAddWithoutValidation("Range", ResumePlanner.RangeHeader(rangeFrom.Value));
+            if (!string.IsNullOrEmpty(ifRange)) req.Headers.TryAddWithoutValidation("If-Range", ifRange);
+            var res = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             var code = (int)res.StatusCode;
             if (code is 301 or 302 or 303 or 307 or 308 && res.Headers.Location is { } loc)
             {
@@ -231,9 +293,9 @@ public sealed class DownloadService
         try
         {
             using var req = BuildRequest(url, null, null);
-            using var res = await Http.SendAsync(req, ct);
+            using var res = await Http.SendAsync(req, ct).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode) return null;
-            return await res.Content.ReadAsStringAsync(ct);
+            return await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         }
         catch { return null; }
     }
@@ -250,11 +312,12 @@ public sealed class DownloadService
         var ordered = sums.OrderByDescending(a => a.Key.StartsWith(fileName, StringComparison.OrdinalIgnoreCase)).ToList();
         foreach (var sum in ordered)
         {
-            var text = await fetchText(sum.Value, ct);
+            var text = await fetchText(sum.Value, ct).ConfigureAwait(false);
             if (text == null) continue; // unavailable: cannot verify with this file
             anyFetched = true;
             if (ExpectedSha256(text, fileName, sum.Key) == null) continue; // does not list this file
-            if (ChecksumMismatch(path, fileName, text, sum.Key))
+            var mismatch = await Task.Run(() => ChecksumMismatch(path, fileName, text, sum.Key), ct).ConfigureAwait(false);
+            if (mismatch)
             {
                 TryDelete(path);
                 throw new InvalidDataException("The downloaded file does not match the published SHA-256 checksum.");
@@ -369,9 +432,18 @@ public sealed class DownloadService
     }
 
     /// Opens the downloaded installer for the user. .msi goes through msiexec;
-    /// everything else launches directly. Never silent, never auto-elevated.
-    public static Process? OpenInstaller(string path)
+    /// everything else launches directly. A silent plan is only supplied when the user opted in
+    /// for this app; without one the installer is opened interactively. Never auto-elevated.
+    public static Process? OpenInstaller(string path, SilentInstallPlan? plan = null)
     {
+        if (plan is { UsePackageManager: true })
+        {
+            // MSIX has no command line: the package manager installs it without the App Installer window.
+            _ = MsixInstaller.InstallAsync(path);
+            return null;
+        }
+        if (plan != null)
+            return Process.Start(new ProcessStartInfo(plan.FileName, plan.Arguments) { UseShellExecute = true });
         if (path.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
             return Process.Start(new ProcessStartInfo("msiexec.exe", $"/i \"{path}\"") { UseShellExecute = true });
         return Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });

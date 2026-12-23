@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using ObtainiumPC.Models;
+using ObtainiumPC.Services.Download;
 using ObtainiumPC.Sources;
 using ObtainiumPC.Sources.Forms;
 
@@ -24,6 +25,8 @@ namespace ObtainiumPC.Pages
         private bool _building;
         private bool _dirty;
         private readonly List<Func<Task>> _flushers = new();
+        // Per-field debounce timers: a running DispatcherQueueTimer keeps firing after the page is gone.
+        private readonly List<Microsoft.UI.Dispatching.DispatcherQueueTimer> _timers = new();
 
         public AppOptionsPage()
         {
@@ -36,7 +39,7 @@ namespace ObtainiumPC.Pages
             base.OnNavigatedTo(e);
             await App.InitAsync();
             var id = e.Parameter as string;
-            _app = App.TrackedApps.FirstOrDefault(a => a.Id == id);
+            _app = App.SnapshotApps().FirstOrDefault(a => a.Id == id);
             if (_app == null) { Frame.GoBack(); return; }
             TitleText.Text = _app.FinalName + " options";
             BuildForm();
@@ -45,6 +48,8 @@ namespace ObtainiumPC.Pages
         protected override async void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            foreach (var timer in _timers) { try { timer.Stop(); } catch { } }
+            _timers.Clear();
             var app = _app;
             try
             {
@@ -163,7 +168,7 @@ namespace ObtainiumPC.Pages
                             var value = box.Text.Trim();
                             if (validateRegex && value.Length > 0)
                             {
-                                try { _ = Regex.Match("", value); error.Visibility = Visibility.Collapsed; }
+                                try { _ = Services.Versioning.UserRegex.Create(value); error.Visibility = Visibility.Collapsed; }
                                 catch (ArgumentException)
                                 {
                                     error.Text = "Invalid regular expression; not saved.";
@@ -184,6 +189,7 @@ namespace ObtainiumPC.Pages
                         // Saved when the box loses focus, shortly after typing stops, and when the page is left,
                         // so closing the window right after typing does not lose the edit.
                         var timer = DispatcherQueue.CreateTimer();
+                        _timers.Add(timer);
                         timer.Interval = TimeSpan.FromMilliseconds(700);
                         timer.IsRepeating = false;
                         timer.Tick += async (_, _) => await Commit();
@@ -224,7 +230,105 @@ namespace ObtainiumPC.Pages
                     }
                 }
             }
+
+            AddSilentInstallSection();
             _building = false;
+        }
+
+        /// <summary>Per-app silent install override; the global switch lives in Settings.</summary>
+        private void AddSilentInstallSection()
+        {
+            if (_app == null) return;
+            FormPanel.Children.Add(new TextBlock
+            {
+                Text = "Installing",
+                Style = Pages.ThemeLookup.Style("SubtitleTextBlockStyle"),
+                Margin = new Thickness(0, 20, 0, 6),
+            });
+            var current = (_app.GetSettingString(SilentInstallPolicy.PerAppSettingKey) ?? string.Empty).Trim().ToLowerInvariant();
+            var combo = new ComboBox { Header = "Install updates silently", MinWidth = 260, Margin = new Thickness(0, 4, 0, 8) };
+            combo.Items.Add(new ComboBoxItem { Content = "Use the setting from Settings", Tag = "" });
+            combo.Items.Add(new ComboBoxItem { Content = "Always silent for this app", Tag = "on" });
+            combo.Items.Add(new ComboBoxItem { Content = "Always ask me (interactive)", Tag = "off" });
+            combo.SelectedIndex = current switch { "on" => 1, "off" => 2, _ => 0 };
+            combo.SelectionChanged += async (_, _) =>
+            {
+                if (_building || _app == null || combo.SelectedItem is not ComboBoxItem item) return;
+                var tag = item.Tag as string ?? string.Empty;
+                _app.SetSetting(SilentInstallPolicy.PerAppSettingKey, tag.Length == 0 ? null : tag);
+                await App.SaveAppsAsync();
+            };
+            FormPanel.Children.Add(combo);
+
+            var args = new TextBox
+            {
+                Header = "Custom silent arguments (optional)",
+                Text = _app.GetSettingString(SilentInstallPolicy.PerAppArgumentsKey) ?? string.Empty,
+                PlaceholderText = "e.g. /VERYSILENT /NORESTART",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 8),
+            };
+            var pending = false;
+            async Task Commit()
+            {
+                if (_building || _app == null || !pending) return;
+                pending = false;
+                var value = args.Text.Trim();
+                _app.SetSetting(SilentInstallPolicy.PerAppArgumentsKey, value.Length == 0 ? null : value);
+                await App.SaveAppsAsync();
+            }
+            var timer = DispatcherQueue.CreateTimer();
+            _timers.Add(timer);
+            timer.Interval = TimeSpan.FromMilliseconds(700);
+            timer.IsRepeating = false;
+            timer.Tick += async (_, _) => await Commit();
+            args.TextChanged += (_, _) => { if (_building) return; pending = true; timer.Stop(); timer.Start(); };
+            args.LostFocus += async (_, _) => { timer.Stop(); await Commit(); };
+            _flushers.Add(Commit);
+            FormPanel.Children.Add(args);
+            FormPanel.Children.Add(new TextBlock
+            {
+                Text = "Only used when this app installs silently. Leave empty to use the installer's own quiet switches.",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Foreground = Pages.ThemeLookup.Brush("TextFillColorSecondaryBrush"),
+            });
+
+            // Portable apps: optional Windows integration applied after each extraction.
+            var shortcut = new ToggleSwitch
+            {
+                Header = "Add a Start Menu shortcut after a portable update",
+                IsOn = _app.GetSettingBool(PortableIntegrationService.StartMenuShortcutKey),
+                Margin = new Thickness(0, 12, 0, 4),
+            };
+            shortcut.Toggled += async (_, _) =>
+            {
+                if (_building || _app == null) return;
+                _app.SetSetting(PortableIntegrationService.StartMenuShortcutKey, shortcut.IsOn);
+                await App.SaveAppsAsync();
+            };
+            FormPanel.Children.Add(shortcut);
+
+            var shims = new ToggleSwitch
+            {
+                Header = "Expose this app's command-line tools in PATH",
+                IsOn = _app.GetSettingBool(PortableIntegrationService.ShimsKey),
+                Margin = new Thickness(0, 4, 0, 4),
+            };
+            shims.Toggled += async (_, _) =>
+            {
+                if (_building || _app == null) return;
+                _app.SetSetting(PortableIntegrationService.ShimsKey, shims.IsOn);
+                await App.SaveAppsAsync();
+            };
+            FormPanel.Children.Add(shims);
+            FormPanel.Children.Add(new TextBlock
+            {
+                Text = "Both apply to portable apps after their next update. The shims live in one folder that is added to your user PATH once.",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Foreground = Pages.ThemeLookup.Brush("TextFillColorSecondaryBrush"),
+            });
         }
 
         // ---- Structured-setting codecs (intermediateLink, requestHeader) ----

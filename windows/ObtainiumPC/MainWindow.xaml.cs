@@ -59,12 +59,15 @@ namespace ObtainiumPC
         }
 
         // OverlappedPresenter has no min-size API in this SDK; clamp via
-        // WM_GETMINMAXINFO instead (DPI-scaled physical pixels).
-        private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-        private WndProcDelegate? _newWndProc;
-        private IntPtr _oldWndProc;
+        // WM_GETMINMAXINFO instead (DPI-scaled physical pixels). SetWindowSubclass, not
+        // SetWindowLongPtrW(GWLP_WNDPROC): the latter does not exist in 32-bit user32
+        // (EntryPointNotFoundException on win-x86) and cannot be removed safely.
+        private delegate IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data);
+        private SubclassProc? _subclassProc;
+        private IntPtr _hwnd;
+        private bool _subclassed;
         private const int WM_GETMINMAXINFO = 0x0024;
-        private const int GWLP_WNDPROC = -4;
+        private static readonly UIntPtr MinSizeSubclassId = (UIntPtr)0x0B1;
 
         private struct POINT { public int x; public int y; }
         private struct MINMAXINFO
@@ -78,12 +81,15 @@ namespace ObtainiumPC
 
         private void SetMinimumTrackSize()
         {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            _newWndProc = WndProc;
-            _oldWndProc = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_newWndProc));
+            if (_subclassed) return;
+            _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            _subclassProc = MinSizeWndProc;
+            _subclassed = SetWindowSubclass(_hwnd, _subclassProc, MinSizeSubclassId, UIntPtr.Zero);
+            if (!_subclassed)
+                Services.Logging.AppLogger.Warn("Minimum window size could not be applied (SetWindowSubclass failed)");
         }
 
-        private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+        private IntPtr MinSizeWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
         {
             if (msg == WM_GETMINMAXINFO)
             {
@@ -92,13 +98,24 @@ namespace ObtainiumPC
                 mmi.ptMinTrackSize = new POINT { x = (int)(700 * scale), y = (int)(480 * scale) };
                 Marshal.StructureToPtr(mmi, lParam, false);
             }
-            return CallWindowProcW(_oldWndProc, hWnd, msg, wParam, lParam);
+            return DefSubclassProc(hWnd, msg, wParam, lParam);
         }
 
-        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-        private static extern IntPtr SetWindowLongPtrW(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
-        [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
-        private static extern IntPtr CallWindowProcW(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        /// Removes the subclass: a stale proc pointer would be called after its delegate is gone.
+        private void RemoveMinSizeSubclass()
+        {
+            if (!_subclassed || _subclassProc == null) return;
+            try { RemoveWindowSubclass(_hwnd, _subclassProc, MinSizeSubclassId); } catch { }
+            _subclassed = false;
+            _subclassProc = null;
+        }
+
+        [DllImport("comctl32.dll", SetLastError = true)]
+        private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass, UIntPtr dwRefData);
+        [DllImport("comctl32.dll", SetLastError = true)]
+        private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass);
+        [DllImport("comctl32.dll")]
+        private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr hWnd);
 
@@ -109,6 +126,8 @@ namespace ObtainiumPC
             await App.InitAsync();
             // The saved language is only known after InitAsync; re-apply now.
             ApplyLocalization();
+            // The store has been read by now (XamlRoot is valid: the window is activating).
+            ShowStorageProblemIfAny();
             // Apply the saved theme: SettingsPage only sets RequestedTheme when
             // the user changes the combo, so without this a saved "dark" came
             // back light after every restart.
@@ -199,23 +218,27 @@ namespace ObtainiumPC
         private void NavView_Loaded(object sender, RoutedEventArgs e)
         {
             NavView.SelectedItem = NavView.MenuItems[0];
-            if (App.StorageProblem() is { } problem)
+        }
+
+        /// Shown once the store has actually been read (after InitAsync). The old check ran in
+        /// NavView_Loaded, which can fire before the load finished and then reported nothing.
+        private void ShowStorageProblemIfAny()
+        {
+            if (App.StorageProblem() is not { } problem) return;
+            _ = DispatcherQueue.TryEnqueue(async () =>
             {
-                _ = DispatcherQueue.TryEnqueue(async () =>
+                try
                 {
-                    try
+                    await new ThemedContentDialog
                     {
-                        await new ThemedContentDialog
-                        {
-                            Title = Services.Localization.Loc.T("Stored data could not be read"),
-                            Content = new Microsoft.UI.Xaml.Controls.TextBlock { Text = problem, TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap },
-                            CloseButtonText = Services.Localization.Loc.T("OK"),
-                            XamlRoot = RootGrid.XamlRoot,
-                        }.ShowAsync();
-                    }
-                    catch (Exception ex) { Services.Logging.AppLogger.Warn("Storage-problem dialog failed", ex); }
-                });
-            }
+                        Title = Services.Localization.Loc.T("Stored data could not be read"),
+                        Content = new Microsoft.UI.Xaml.Controls.TextBlock { Text = problem, TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap },
+                        CloseButtonText = Services.Localization.Loc.T("OK"),
+                        XamlRoot = RootGrid.XamlRoot,
+                    }.ShowAsync();
+                }
+                catch (Exception ex) { Services.Logging.AppLogger.Warn("Storage-problem dialog failed", ex); }
+            });
         }
 
         private static Type? TagToPage(string tag) => tag switch

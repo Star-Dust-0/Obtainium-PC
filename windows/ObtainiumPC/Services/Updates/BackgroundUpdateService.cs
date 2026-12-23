@@ -53,6 +53,14 @@ public sealed class BackgroundUpdateService
         if (App.Settings.CheckOnStart) _ = CheckAllAsync(manual: false);
     }
 
+    /// Stops the interval timer (app shutdown). A running DispatcherQueueTimer would otherwise keep
+    /// firing checks in a process that is closing.
+    public void Stop()
+    {
+        _started = false;
+        try { _timer.Stop(); } catch { }
+    }
+
     /// Applies a changed check interval right away instead of at the next start.
     public void ApplyInterval()
     {
@@ -105,27 +113,30 @@ public sealed class BackgroundUpdateService
                 .Where(a => App.Updater.IsAppUpdateable(a))
                 .Select(a => a.Id)
                 .ToHashSet();
-            foreach (var app in App.SnapshotApps().Where(a => !a.Disabled).ToList())
+            // Bounded concurrency: the sequential loop made a 30-app list take one network round
+            // trip per app after another. Five at a time keeps the request burst modest.
+            var apps = App.SnapshotApps().Where(a => !a.Disabled).ToList();
+            async Task CheckOneAsync(TrackedApp app)
             {
-                if (!manual && app.GetSettingBool("exemptFromBackgroundUpdates")) continue;
+                if (!manual && app.GetSettingBool("exemptFromBackgroundUpdates")) return;
                 // lib/providers/apps_provider_updates.dart getAppsSortedByUpdateCheckTime:
                 // apps in a category excluded from checks are skipped.
-                if (App.Settings.IsExcludedFromChecks(app.Categories)) continue;
+                if (App.Settings.IsExcludedFromChecks(app.Categories)) return;
                 // lib/providers/apps_provider_updates.dart: when
                 // onlyCheckInstalledOrTrackOnlyApps is on, checks are limited
                 // to installed or track-only apps.
                 if (App.Settings.OnlyCheckInstalledOrTrackOnlyApps
                     && app.InstalledVersion == null
-                    && !app.GetSettingBool("trackOnly")) continue;
+                    && !app.GetSettingBool("trackOnly")) return;
                 // Windows-only: legacy Android records stay in the store untouched but are not checked.
                 if (App.Updater.IsLegacyUnsupported(app))
                 {
                     Logging.AppLogger.Info($"Skipped update check for legacy Android record {app.FinalName} ({app.Url})");
-                    continue;
+                    return;
                 }
                 try
                 {
-                    await App.Updater.CheckAppAsync(app.Url, app.AdditionalSettings, app);
+                    await App.Updater.CheckAppAsync(app.Url, app.AdditionalSettings, app).ConfigureAwait(false);
                 }
                 // lib/providers/apps_provider_updates.dart: a detected repo
                 // rename is not an error; flag it and leave the app unchanged.
@@ -142,6 +153,15 @@ public sealed class BackgroundUpdateService
                     app.LastCheckError = CheckFailureText.CategoryFor(e);
                     Logging.AppLogger.Warn($"Update check failed for {app.FinalName} ({app.Url})", e);
                 }
+            }
+            using (var slots = new SemaphoreSlim(5))
+            {
+                await Task.WhenAll(apps.Select(async app =>
+                {
+                    await slots.WaitAsync().ConfigureAwait(false);
+                    try { await CheckOneAsync(app).ConfigureAwait(false); }
+                    finally { slots.Release(); }
+                })).ConfigureAwait(false);
             }
             await App.SaveAppsAsync();
             LastCheck = DateTimeOffset.Now;

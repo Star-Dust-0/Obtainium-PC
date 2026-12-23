@@ -36,7 +36,6 @@ public sealed class FDroidRepoSource : AppSourceBase
     public FDroidRepoSource(HttpClient? http = null)
     {
         _http = http ?? ObtainiumHttp.CreateClient();
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
     }
 
     public override string Name => "F-Droid Third-Party Repo";

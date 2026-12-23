@@ -56,6 +56,8 @@ namespace ObtainiumPC.Pages
         {
             base.OnNavigatedTo(e);
             await App.InitAsync();
+            // Clear first: re-entering the page appended a second copy of every entry.
+            OverrideSourceCombo.Items.Clear();
             OverrideSourceCombo.Items.Add(new ComboBoxItem { Content = Services.Localization.Loc.T("Auto-detect"), Tag = (string?)null });
             foreach (var name in SourceCatalog.OverrideSourceNames)
                 OverrideSourceCombo.Items.Add(new ComboBoxItem { Content = name, Tag = (string?)name });
@@ -112,7 +114,7 @@ namespace ObtainiumPC.Pages
                 var filter = FilterBox.Text?.Trim() ?? "";
                 if (filter.Length > 0)
                 {
-                    try { _ = System.Text.RegularExpressions.Regex.Match("", filter); }
+                    try { _ = Services.Versioning.UserRegex.Create(filter); }
                     catch (ArgumentException)
                     {
                         AdvancedExpander.IsExpanded = true;

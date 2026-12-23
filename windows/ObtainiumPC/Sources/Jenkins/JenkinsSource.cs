@@ -17,7 +17,6 @@ public sealed class JenkinsSource : AppSourceBase
     public JenkinsSource(HttpClient? http = null)
     {
         _http = http ?? ObtainiumHttp.CreateClient();
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
     }
 
     public override string Name => "Jenkins";

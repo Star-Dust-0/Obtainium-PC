@@ -33,12 +33,7 @@ public sealed class GitHubSource : AppSourceBase
         _http = http ?? CreateDefaultClient();
     }
 
-    private static HttpClient CreateDefaultClient()
-    {
-        var client = ObtainiumHttp.CreateClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
-        return client;
-    }
+    private static HttpClient CreateDefaultClient() => ObtainiumHttp.CreateClient();
 
     public override bool ShowReleaseDateAsVersionToggle => true;
     public override bool AllowIncludeZips => true;
@@ -140,7 +135,7 @@ public sealed class GitHubSource : AppSourceBase
         var req = new HttpRequestMessage(HttpMethod.Get, url);
         var token = GetBool(additionalSettings, "skipAuth") ? null : GetTokenIfAny(additionalSettings);
         if (!string.IsNullOrEmpty(token)) req.Headers.TryAddWithoutValidation("Authorization", "Token " + token);
-        if (_etagCache.TryGetValue(EtagKey(url, token), out var cached))
+        if (_etagCache.TryGet(EtagKey(url, token), out var cached))
             req.Headers.TryAddWithoutValidation("If-None-Match", cached.ETag);
         return req;
     }
@@ -148,7 +143,10 @@ public sealed class GitHubSource : AppSourceBase
     // Conditional requests: a 304 does not count against the GitHub rate limit and lets an
     // unchanged repository be re-checked without downloading the release list again.
     // The key includes the token so a private repository's body is never served to another identity.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string ETag, string Body)> _etagCache = new();
+    // Bounded: a tray app that checks hundreds of repositories for days would otherwise keep every
+    // release list it ever downloaded.
+    private static readonly EtagCache _etagCache = new();
+    private static int _etagLoaded;
 
     internal static string EtagKey(string url, string? token) =>
         url + "|" + (string.IsNullOrEmpty(token) ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token))));
@@ -161,9 +159,17 @@ public sealed class GitHubSource : AppSourceBase
     {
         var token = GetBool(additionalSettings, "skipAuth") ? null : GetTokenIfAny(additionalSettings);
         var key = EtagKey(url, token);
-        if (res.StatusCode == HttpStatusCode.NotModified && _etagCache.TryGetValue(key, out var hit)) return hit.Body;
+        // Loaded once per process, not per request: the cache is process-wide and the file is small.
+        if (System.Threading.Interlocked.Exchange(ref _etagLoaded, 1) == 0)
+            ObtainiumPC.Services.Store.EtagStore.EnsureLoaded(_etagCache);
+        if (res.StatusCode == HttpStatusCode.NotModified && _etagCache.TryGet(key, out var hit)) return hit.Body;
         var body = await res.Content.ReadAsStringAsync(ct);
-        if (res.IsSuccessStatusCode && res.Headers.ETag?.Tag is { } tag) _etagCache[key] = (tag, body);
+        if (res.IsSuccessStatusCode && res.Headers.ETag?.Tag is { } tag)
+        {
+            _etagCache.Set(key, tag, body);
+            // Persisted so a restart keeps the conditional requests (and the rate limit) intact.
+            ObtainiumPC.Services.Store.EtagStore.ScheduleSave(_etagCache);
+        }
         return body;
     }
 
@@ -179,15 +185,20 @@ public sealed class GitHubSource : AppSourceBase
     private async Task<HttpResponseMessage> SourceRequestWithAuthFallback(
         string url, IReadOnlyDictionary<string, JsonElement> additionalSettings, CancellationToken ct)
     {
-        var res = await _http.SendAsync(BuildRequest(url, additionalSettings), ct);
+        using var req = BuildRequest(url, additionalSettings);
+        var res = await _http.SendAsync(req, ct);
         if ((res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             && GetTokenIfAny(additionalSettings) != null && !GetBool(additionalSettings, "skipAuth"))
         {
+            // Dispose the rejected response before retrying: its connection and buffers would
+            // otherwise stay open until GC.
+            res.Dispose();
             var stripped = new Dictionary<string, JsonElement>(additionalSettings)
             {
                 ["skipAuth"] = JsonSerializer.SerializeToElement(true),
             };
-            res = await _http.SendAsync(BuildRequest(url, stripped), ct);
+            using var retry = BuildRequest(url, stripped);
+            res = await _http.SendAsync(retry, ct);
         }
         return res;
     }
@@ -210,7 +221,7 @@ public sealed class GitHubSource : AppSourceBase
         string query, IReadOnlyDictionary<string, JsonElement> querySettings, CancellationToken ct = default)
     {
         var url = _config.ApiHost + "/search/repositories?q=" + Uri.EscapeDataString(query) + "&per_page=100";
-        var res = await SourceRequestWithAuthFallback(url, new Dictionary<string, JsonElement>(), ct);
+        using var res = await SourceRequestWithAuthFallback(url, new Dictionary<string, JsonElement>(), ct);
         res.EnsureSuccessStatusCode();
         var results = new Dictionary<string, IReadOnlyList<string>>();
         var items = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))?["items"]?.AsArray();
@@ -241,31 +252,33 @@ public sealed class GitHubSource : AppSourceBase
         var host = new Uri(standardUrl).Host.ToLowerInvariant();
         if (host != Hosts[0] && host != "www." + Hosts[0]) return null;
         var apiUrl = ConvertStandardUrlToApiUrl(standardUrl);
-        using var noRedirect = ObtainiumHttp.CreateClient(false);
-        noRedirect.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
-        var req = BuildRequest(apiUrl, additionalSettings);
-        var res = await noRedirect.SendAsync(req, ct);
+        // The shared no-redirect client is process-wide: never dispose it here.
+        using var req = BuildRequest(apiUrl, additionalSettings);
+        using var res = await ObtainiumHttp.SharedNoRedirectClient.SendAsync(req, ct);
         var code = (int)res.StatusCode;
         if (code >= 300 && code < 400)
         {
             var location = res.Headers.Location?.ToString();
             if (location != null)
             {
-                var res2 = await noRedirect.SendAsync(BuildRequest(location, additionalSettings), ct);
+                using var redirected = BuildRequest(location, additionalSettings);
+                using var res2 = await ObtainiumHttp.SharedNoRedirectClient.SendAsync(redirected, ct);
                 string? newUrl = null;
-                try { newUrl = JsonNode.Parse(await res2.Content.ReadAsStringAsync(ct))?["html_url"]?.GetValue<string>(); }
+                try { newUrl = (await DecodeRepoInfoAsync(res2, ct))?["html_url"]?.GetValue<string>(); }
                 catch { /* keep null */ }
                 if (newUrl != null) throw new RepositoryRenamedException(standardUrl, newUrl);
             }
             return null;
         }
-        return DecodeRepoInfo(res);
+        return await DecodeRepoInfoAsync(res, ct);
     }
 
-    private static JsonNode? DecodeRepoInfo(HttpResponseMessage res)
+    /// Reads the repository JSON without blocking a thread (the old ReadAsStringAsync().Result
+    /// could deadlock the UI thread and held the response open until it finished).
+    private static async Task<JsonNode?> DecodeRepoInfoAsync(HttpResponseMessage res, CancellationToken ct)
     {
         if ((int)res.StatusCode != 200) return null;
-        try { return JsonNode.Parse(res.Content.ReadAsStringAsync().Result); }
+        try { return JsonNode.Parse(await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false)); }
         catch { return null; }
     }
 
@@ -274,7 +287,7 @@ public sealed class GitHubSource : AppSourceBase
     {
         try
         {
-            var res = await SourceRequestWithAuthFallback(ConvertStandardUrlToApiUrl(standardUrl), additionalSettings, ct);
+            using var res = await SourceRequestWithAuthFallback(ConvertStandardUrlToApiUrl(standardUrl), additionalSettings, ct);
             if ((int)res.StatusCode != 200) return null;
             return JsonNode.Parse(await res.Content.ReadAsStringAsync(ct));
         }
@@ -550,12 +563,12 @@ public sealed class GitHubSource : AppSourceBase
         if (verifyLatestTag && !useTagUrl)
         {
             var latestUrl = requestUrl.Replace("/releases?per_page=100", "/releases/latest");
-            var resL = await SourceRequestWithAuthFallback(latestUrl, additionalSettings, ct);
+            using var resL = await SourceRequestWithAuthFallback(latestUrl, additionalSettings, ct);
             if ((int)resL.StatusCode != 200) throw new ObtainiumHttpException((int)resL.StatusCode, latestUrl);
             latestRelease = JsonNode.Parse(await resL.Content.ReadAsStringAsync(ct));
         }
 
-        var res = await SourceRequestWithAuthFallback(requestUrl, additionalSettings, ct);
+        using var res = await SourceRequestWithAuthFallback(requestUrl, additionalSettings, ct);
         if (IsRateLimited(res.StatusCode, res.Headers.TryGetValues("X-RateLimit-Remaining", out var rl) ? rl.FirstOrDefault() : null))
             throw RateLimitError(res, requestUrl);
         if ((int)res.StatusCode != 200 && res.StatusCode != HttpStatusCode.NotModified) throw new ObtainiumHttpException((int)res.StatusCode, requestUrl);

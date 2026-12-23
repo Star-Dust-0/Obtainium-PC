@@ -22,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\ObtainiumPC\Models\TrackedApp.cs" Link="Models\TrackedApp.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Security\AuthenticodeService.cs" Link="Services\AuthenticodeService.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\BackgroundCheckGuards.cs" Link="Services\BackgroundCheckGuards.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\CheckFailureText.cs" Link="Services\CheckFailureText.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\AppsSummaryText.cs" Link="Services\AppsSummaryText.cs" />
@@ -32,17 +33,31 @@
     <Compile Include="..\ObtainiumPC\Services\Download\DownloadTexts.cs" Link="Services\DownloadTexts.cs" />
     <Compile Include="..\ObtainiumPC\Services\Download\InstallCheck.cs" Link="Services\InstallCheck.cs" />
     <Compile Include="..\ObtainiumPC\Services\Download\DownloadService.cs" Link="Services\DownloadService.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Download\ResumePlanner.cs" Link="Services\ResumePlanner.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Download\InstallerKindDetector.cs" Link="Services\InstallerKindDetector.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Download\MsixInstaller.cs" Link="Services\MsixInstaller.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Download\PortableLockCheck.cs" Link="Services\PortableLockCheck.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Download\PortableIntegrationService.cs" Link="Services\PortableIntegrationService.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Native\EnvironmentBroadcast.cs" Link="Services\EnvironmentBroadcast.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Settings\StartupRegistration.cs" Link="Services\StartupRegistration.cs" />
     <Compile Include="..\ObtainiumPC\Services\Download\ZipExtractionService.cs" Link="Services\ZipExtractionService.cs" />
     <Compile Include="..\ObtainiumPC\Services\Versioning\*.cs" LinkBase="Services\Versioning" />
     <Compile Include="..\ObtainiumPC\Services\ExeIconResource.cs" Link="Services\ExeIconResource.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\UpdateHealthService.cs" Link="Services\UpdateHealthService.cs" />
     <Compile Include="..\ObtainiumPC\Services\Updates\SelfUpdate.cs" Link="Services\SelfUpdate.cs" />
     <Compile Include="..\ObtainiumPC\Services\Detection\InstalledAppsService.cs" Link="Services\InstalledAppsService.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Detection\MsixPackages.cs" Link="Services\MsixPackages.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Detection\MsixPackageReader.cs" Link="Services\MsixPackageReader.cs" />
     <Compile Include="..\ObtainiumPC\Services\Detection\ManualInstallLink.cs" Link="Services\ManualInstallLink.cs" />
     <Compile Include="..\ObtainiumPC\Sources\AppSourceBase.cs" Link="Sources\AppSourceBase.cs" />
+    <Compile Include="..\ObtainiumPC\Sources\SourceNames.cs" Link="Sources\SourceNames.cs" />
+    <Compile Include="..\ObtainiumPC\Sources\SourceCatalog.cs" Link="Sources\SourceCatalog.cs" />
     <Compile Include="..\ObtainiumPC\Sources\AssetFilterService.cs" Link="Sources\AssetFilterService.cs" />
+    <Compile Include="..\ObtainiumPC\Sources\AssetScoringService.cs" Link="Sources\AssetScoringService.cs" />
     <Compile Include="..\ObtainiumPC\Sources\Forms\OptionForm.cs" Link="Sources\OptionForm.cs" />
     <Compile Include="..\ObtainiumPC\Sources\FDroid\FDroidSource.cs" Link="Sources\FDroidSource.cs" />
+    <Compile Include="..\ObtainiumPC\Sources\FDroid\FDroidRepoSource.cs" Link="Sources\FDroidRepoSource.cs" />
+    <Compile Include="..\ObtainiumPC\Sources\FDroid\IzzyOnDroidSource.cs" Link="Sources\IzzyOnDroidSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\ItchIo\ItchIoSource.cs" Link="Sources\ItchIoSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\ApkCombo\ApkComboSource.cs" Link="Sources\ApkComboSource.cs" />
     <Compile Include="..\ObtainiumPC\Services\Store\TrackedAppList.cs" Link="Services\TrackedAppList.cs" />
@@ -73,6 +88,9 @@
     <Compile Include="..\ObtainiumPC\Sources\Tencent\TencentSource.cs" Link="Sources\TencentSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\GitLab\GitLabSource.cs" Link="Sources\GitLabSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\Codeberg\CodebergSource.cs" Link="Sources\CodebergSource.cs" />
+    <Compile Include="..\ObtainiumPC\Sources\GitHub\EtagCache.cs" Link="Sources\EtagCache.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Store\EtagStore.cs" Link="Services\EtagStore.cs" />
+    <Compile Include="..\ObtainiumPC\Services\Download\DownloadCacheService.cs" Link="Services\DownloadCacheService.cs" />
     <Compile Include="..\ObtainiumPC\Sources\GitHub\GitHubSource.cs" Link="Sources\GitHubSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\CoolApk\CoolApkSource.cs" Link="Sources\CoolApkSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\ApkPure\ApkPureSource.cs" Link="Sources\ApkPureSource.cs" />
@@ -83,5 +101,11 @@
     <Compile Include="..\ObtainiumPC\Sources\ApkMirror\ApkMirrorSource.cs" Link="Sources\ApkMirrorSource.cs" />
     <Compile Include="..\ObtainiumPC\Sources\VivoAppStore\VivoAppStoreSource.cs" Link="Sources\VivoAppStoreSource.cs" />
     <Compile Include="..\ObtainiumPC\Pages\ThemeLookupCore.cs" Link="Pages\ThemeLookupCore.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Fixtures\*.7z" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

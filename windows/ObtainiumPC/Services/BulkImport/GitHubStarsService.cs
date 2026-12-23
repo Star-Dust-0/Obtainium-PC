@@ -18,18 +18,18 @@ public static class GitHubStarsService
     public static async Task<List<StarredRepo>> GetStarredReposAsync(
         string username, AppSettings settings, CancellationToken ct = default)
     {
-        using var http = ObtainiumHttp.CreateClient();
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
-        if (!string.IsNullOrEmpty(settings.GitHubPersonalAccessToken))
-            http.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Bearer", settings.GitHubPersonalAccessToken);
+        // The shared client holds no per-user state: the token rides on each request.
+        var token = settings.GitHubPersonalAccessToken;
 
         var results = new List<StarredRepo>();
         var page = 1;
         while (true)
         {
             var url = $"https://api.github.com/users/{Uri.EscapeDataString(username)}/starred?per_page=100&page={page}";
-            var res = await http.GetAsync(url, ct);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrEmpty(token))
+                req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            using var res = await ObtainiumHttp.SharedClient.SendAsync(req, ct);
             if ((int)res.StatusCode == 403 &&
                 res.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) &&
                 remaining.FirstOrDefault() == "0")

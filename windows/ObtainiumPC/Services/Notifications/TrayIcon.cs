@@ -150,12 +150,12 @@ public sealed class TrayIcon : IDisposable
         try
         {
             var active = DownloadRegistry.ActiveCount;
-            AppendMenuW(m, MF_STRING, (UIntPtr)1, "Open Obtainium-PC");
-            AppendMenuW(m, MF_STRING, (UIntPtr)2, active > 0 ? $"Downloads ({active} running)" : "Downloads");
-            AppendMenuW(m, MF_STRING | (active > 0 ? 0u : MF_GRAYED), (UIntPtr)3, "Cancel all downloads");
-            AppendMenuW(m, MF_STRING, (UIntPtr)4, "Check for updates");
+            AppendMenuW(m, MF_STRING, (UIntPtr)1, Localization.Loc.T("Open Obtainium-PC"));
+            AppendMenuW(m, MF_STRING, (UIntPtr)2, active > 0 ? string.Format(Localization.Loc.T("Downloads ({0} running)"), active) : Localization.Loc.T("Downloads"));
+            AppendMenuW(m, MF_STRING | (active > 0 ? 0u : MF_GRAYED), (UIntPtr)3, Localization.Loc.T("Cancel all downloads"));
+            AppendMenuW(m, MF_STRING, (UIntPtr)4, Localization.Loc.T("Check for updates"));
             AppendMenuW(m, MF_SEPARATOR, UIntPtr.Zero, null);
-            AppendMenuW(m, MF_STRING, (UIntPtr)5, "Exit");
+            AppendMenuW(m, MF_STRING, (UIntPtr)5, Localization.Loc.T("Exit"));
             GetCursorPos(out var p);
             SetForegroundWindow(_hwnd);
             var cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.X, p.Y, 0, _hwnd, IntPtr.Zero);

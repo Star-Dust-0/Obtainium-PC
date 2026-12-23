@@ -122,9 +122,16 @@ namespace ObtainiumPC.Pages
         {
             this.InitializeComponent();
             Loaded += (_, _) => Services.Localization.Localizer.Apply(this);
+            // Safety net: the page can be unloaded without OnNavigatedFrom in the split view.
+            Unloaded += (_, _) =>
+            {
+                Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdated;
+                _searchDebounce?.Stop();
+                DetachDetailPane();
+            };
             SyncLayoutItems();
-            // Removing or changing an app in the detail pane refreshes the list beside it.
-            DetailFrame.Navigated += (_, _) => { if (_wide) ReloadRows(); };
+            // No DetailFrame.Navigated -> ReloadRows here: every click in the split view rebuilt the
+            // whole list, losing the scroll position. A real change raises AppsUpdated instead.
         }
 
         private bool _navigatedAway;
@@ -151,7 +158,22 @@ namespace ObtainiumPC.Pages
         {
             _navigatedAway = true;
             Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdated;
+            DetachDetailPane();
             base.OnNavigatedFrom(e);
+        }
+
+        /// The split view's detail pane lives on its own frame: navigating the main frame away never
+        /// raises AppDetailPage.OnNavigatedFrom, so its subscriptions to the static download registry
+        /// and the background service would pin this page and its whole visual tree for the life of
+        /// the process (once per visit to Settings/AddApp/Logs).
+        private void DetachDetailPane()
+        {
+            try
+            {
+                if (DetailFrame.Content is AppDetailPage detail) detail.Detach();
+                else DetailFrame.Content = null;
+            }
+            catch (Exception ex) { Services.Logging.AppLogger.Warn("Detaching the detail pane failed", ex); }
         }
 
         // AppsUpdated can be raised from a background update check; Rows is bound to the
@@ -188,7 +210,8 @@ namespace ObtainiumPC.Pages
             var filtered = new List<AppRow>();
             // lib/components/app_list_tile.dart AppListBuilder.sort via Settings
             // (sortColumn/sortOrder).
-            var sorted = Services.Store.AppSort.Sort(App.TrackedApps.ToList(),
+            // Snapshot: an update check can add or replace entries on another thread mid-render.
+            var sorted = Services.Store.AppSort.Sort(App.SnapshotApps(),
                 App.Settings.SortColumn, App.Settings.SortOrder);
             // lib/components/app_list_tile.dart AppListBuilder.reorder
             sorted = Services.Store.AppSort.Reorder(sorted,
@@ -203,9 +226,10 @@ namespace ObtainiumPC.Pages
                 {
                     if (!sourceNameCache.TryGetValue(app.Url, out var srcName))
                     {
-                        string srcName2 = "";
-                        try { if (SourceCatalog.TryResolve(app.Url, App.Settings, out var src) && src != null) srcName2 = src.Name; } catch { }
-                        srcName = srcName2;
+                        // Host-name classification only: this runs per row on every keystroke, and
+                        // resolving a source just to read its name built the whole source object.
+                        srcName = SourceCatalog.TryGetSourceName(app.Url, null, out var resolvedName) && resolvedName != null
+                            ? resolvedName : "";
                         sourceNameCache[app.Url] = srcName;
                     }
                     if (!_filter.Matches(app, hasUpdate, srcName)) continue;
@@ -257,8 +281,8 @@ namespace ObtainiumPC.Pages
                     else
                     {
                         string? label = null;
-                        if (SourceCatalog.TryResolve(row.App.Url, App.Settings, out var src, row.App.OverrideSource) && src != null)
-                            label = src.Name;
+                        if (SourceCatalog.TryGetSourceName(row.App.Url, row.App.OverrideSource, out var groupedName))
+                            label = groupedName;
                         if (!groups.TryGetValue(label, out var l)) groups[label] = l = new List<AppRow>();
                         l.Add(row);
                     }
@@ -284,7 +308,7 @@ namespace ObtainiumPC.Pages
                 }
             }
             EmptyState.Visibility = Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            var total = App.TrackedApps.Count;
+            var total = App.SnapshotApps().Count;
             // Classify every visible app: failed, never-checked, unknown-version,
             // track-only and disabled rows are named or keep the summary neutral;
             // only rows that are checked-current AND installed can create an
@@ -302,10 +326,27 @@ namespace ObtainiumPC.Pages
             SubtitleText.Text = Services.Updates.AppsSummaryText.Format(total, updates, failedChecks, notCheckedYet, unknownVersion, claimUpToDate, Services.Localization.Loc.T);
         }
 
+        private Microsoft.UI.Dispatching.DispatcherQueueTimer? _searchDebounce;
+
+        /// Typing rebuilt the list per keystroke (a source lookup and a full re-bind per character).
         private void SearchBox_TextChanged(object sender, AutoSuggestBoxTextChangedEventArgs e)
         {
             if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-            ReloadRows();
+            _searchDebounce ??= DispatcherQueue.CreateTimer();
+            _searchDebounce.Interval = TimeSpan.FromMilliseconds(175);
+            _searchDebounce.IsRepeating = false;
+            _searchDebounce.Tick -= OnSearchDebounceTick;
+            _searchDebounce.Tick += OnSearchDebounceTick;
+            _searchDebounce.Stop();
+            _searchDebounce.Start();
+        }
+
+        private void OnSearchDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+        {
+            sender.Stop();
+            if (_navigatedAway) return;
+            try { ReloadRows(); }
+            catch (Exception ex) { Services.Logging.AppLogger.Error("Search refresh failed", ex); }
         }
 
         private void FilterChanged(object sender, RoutedEventArgs e) => ReloadRows();
@@ -322,7 +363,7 @@ namespace ObtainiumPC.Pages
             var nonInstalledBox = new CheckBox { Content = Services.Localization.Loc.T("Non-installed apps"), IsChecked = _filter.IncludeNonInstalled };
             var catPanel = new StackPanel { Spacing = 4 };
             var catBoxes = new List<CheckBox>();
-            foreach (var c in App.TrackedApps.SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
+            foreach (var c in App.SnapshotApps().SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
             {
                 var cb = new CheckBox { Content = c, IsChecked = _filter.CategoryFilter.Contains(c) };
                 catBoxes.Add(cb);
@@ -388,7 +429,7 @@ namespace ObtainiumPC.Pages
             var keep = CategoryCombo.SelectedItem as string;
             CategoryCombo.Items.Clear();
             CategoryCombo.Items.Add(Services.Localization.Loc.T("All"));
-            foreach (var c in App.TrackedApps.SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
+            foreach (var c in App.SnapshotApps().SelectMany(a => a.Categories).Distinct().OrderBy(c => c))
                 CategoryCombo.Items.Add(c);
             CategoryCombo.SelectedItem = keep != null && CategoryCombo.Items.Contains(keep) ? keep : Services.Localization.Loc.T("All");
             if (CategoryCombo.SelectedItem == null) CategoryCombo.SelectedIndex = 0;
@@ -443,7 +484,7 @@ namespace ObtainiumPC.Pages
                 {
                     try
                     {
-                        var rx = new System.Text.RegularExpressions.Regex(filterRe);
+                        var rx = Services.Versioning.UserRegex.Create(filterRe);
                         var matchIdx = assets.FindIndex(a => rx.IsMatch(a.Key));
                         if (matchIdx >= 0) index = matchIdx;
                     }
@@ -455,6 +496,8 @@ namespace ObtainiumPC.Pages
                     results.Add(app.FinalName + ": skipped");
                     continue;
                 }
+                // Remember the variant (version-normalized) so the next release preselects it.
+                app.PreferredAssetPattern = Sources.AssetScoringService.PatternFor(assets[picked].Key);
                 picks.Add((app, assets[picked]));
             }
             // Upstream moves Obtainium itself to the end of the install line:
@@ -577,7 +620,7 @@ namespace ObtainiumPC.Pages
             }
             // Persist before handing over to our own installer (it closes this app).
             await App.SaveAppsAsync();
-            if (selfInstallPath != null) DownloadService.OpenInstaller(selfInstallPath);
+            if (selfInstallPath != null) { using var _ = DownloadService.OpenInstaller(selfInstallPath); }
             ReloadRows();
             ExitSelection();
             var summary = new ThemedContentDialog
@@ -668,7 +711,7 @@ namespace ObtainiumPC.Pages
         {
             var sel = SelectedApps();
             if (sel.Count == 0) return;
-            var all = App.TrackedApps.SelectMany(a => a.Categories).Distinct().OrderBy(c => c).ToList();
+            var all = App.SnapshotApps().SelectMany(a => a.Categories).Distinct().OrderBy(c => c).ToList();
             var preChecked = sel.SelectMany(a => a.Categories).ToHashSet();
             var panel = new StackPanel { Spacing = 6 };
             var boxes = new List<CheckBox>();

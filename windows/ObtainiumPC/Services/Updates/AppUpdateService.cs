@@ -197,6 +197,16 @@ public sealed class AppUpdateService
             if (currentApp != null)
                 app.PreferredAssetIndex = TrackedApp.RemapPreferredIndex(currentApp.AssetUrls, currentApp.PreferredAssetIndex, assetUrls);
             app.AssetUrls = assetUrls;
+            // A variant the user picked by hand wins over the positional remap: the same file in the
+            // new release is preselected even when the asset list order changed.
+            if (!string.IsNullOrEmpty(app.PreferredAssetPattern) && assetUrls.Count > 0)
+            {
+                var names = assetUrls.Select(a => a.Key).ToList();
+                var byPattern = AssetScoringService.BestIndex(names,
+                    new AssetPreferences(AssetScoringService.CurrentArch(), LearnedPattern: app.PreferredAssetPattern));
+                if (byPattern >= 0 && AssetScoringService.Matches(app.PreferredAssetPattern!, names[byPattern]))
+                    app.PreferredAssetIndex = byPattern;
+            }
             app.OtherAssetUrls = details.AllAssetUrls;
             app.ReleaseDateUs = details.ReleaseDate is { } rd2 ? TrackedApp.ToMicroseconds(rd2) : null;
             app.ChangeLog = details.ChangeLog;

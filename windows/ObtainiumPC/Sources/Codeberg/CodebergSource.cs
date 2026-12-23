@@ -90,13 +90,14 @@ public sealed class CodebergSource : AppSourceBase
         // url field, Forgejo token from the dialog (codeberg.org tokens persist
         // in the source config), minStarCount filter via GitHub's searchCommon.
         var origin = SearchUriFor(GetQueryString(querySettings, "url"), Hosts[0]);
-        using var http = ObtainiumHttp.CreateClient();
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
         var token = GetQueryString(querySettings, "forgejo-creds") ?? GetQueryString(querySettings, "github-creds");
+        // The client is shared process-wide: the token rides on this request only. Setting it on
+        // DefaultRequestHeaders would send one user's token with every other request in the app.
+        using var req = new HttpRequestMessage(HttpMethod.Get,
+            origin.GetLeftPart(UriPartial.Authority) + "/api/v1/repos/search?q=" + Uri.EscapeDataString(query) + "&limit=100");
         if (token != null)
-            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("token", token);
-        var res = await http.GetAsync(
-            origin.GetLeftPart(UriPartial.Authority) + "/api/v1/repos/search?q=" + Uri.EscapeDataString(query) + "&limit=100", ct);
+            req.Headers.TryAddWithoutValidation("Authorization", "token " + token);
+        using var res = await ObtainiumHttp.SharedClient.SendAsync(req, ct);
         res.EnsureSuccessStatusCode();
         var results = new Dictionary<string, IReadOnlyList<string>>();
         var data = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))?["data"]?.AsArray();

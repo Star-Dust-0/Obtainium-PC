@@ -18,7 +18,6 @@ public sealed class AptoideSource : AppSourceBase
     public AptoideSource(HttpClient? http = null)
     {
         _http = http ?? ObtainiumHttp.CreateClient();
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
     }
 
     public override string Name => "Aptoide";

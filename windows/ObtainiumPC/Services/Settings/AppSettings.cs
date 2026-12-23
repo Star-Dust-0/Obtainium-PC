@@ -18,6 +18,10 @@ public sealed class AppSettings
     public bool HideDowngrades { get; set; }
     public int MinimumUpdateAgeDays { get; set; }
     public int UpdateIntervalMinutes { get; set; } = 360;
+
+    /// How many downloaded installers per app stay in the download folder. Keeping the previous
+    /// release makes a rollback possible; -1 keeps everything, 0 keeps only the newest.
+    public int KeepLastVersionsCount { get; set; } = 1;
     public bool CheckOnStart { get; set; } = true;
     // Register obtainium:// under HKCU\Software\Classes so Obtainium links
     // open in Obtainium-PC (upstream declares the scheme in its manifest).
@@ -35,6 +39,13 @@ public sealed class AppSettings
     public bool BuryNonInstalled { get; set; }
     // lib/providers/settings_provider.dart allowAddingAppsWithoutCheck (default false)
     public bool AllowAddingAppsWithoutCheck { get; set; }
+
+    /// Start with Windows, minimized to the notification area (HKCU\...\Run with --minimized).
+    public bool StartMinimizedWithWindows { get; set; }
+
+    /// Opt-in (default off): run installers with their quiet switches instead of opening them.
+    /// A per-app override lives in the app's options ("silentInstall" / "silentInstallArgs").
+    public bool AllowSilentInstalls { get; set; }
     // Upstream appListDensity: standard / compact / dense (stored as name).
     public bool ShowSidePane { get; set; }
     public string ListDensity { get; set; } = "standard";

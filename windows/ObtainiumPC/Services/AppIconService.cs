@@ -51,21 +51,48 @@ public static class AppIconService
 
     /// The installed app's own icon when available (loaded from the exe via the shell),
     /// otherwise the GitHub owner avatar as a stand-in, otherwise nothing (placeholder glyph).
+    // Bounded cache: a virtualizing list asks for the same row's icon over and over, and each miss
+    // decoded a bitmap (and, for an installed app, read the exe's resources again).
+    private const int CacheCap = 200;
+    private static readonly Dictionary<string, ImageSource?> Cache = new(StringComparer.Ordinal);
+
+    /// Drops the cached icon for an app (after an update, install or relink).
+    public static void Invalidate(string appId)
+    {
+        lock (Cache)
+            foreach (var key in Cache.Keys.Where(k => k.StartsWith(appId + "|", StringComparison.Ordinal)).ToList())
+                Cache.Remove(key);
+    }
+
     public static ImageSource? Source(TrackedApp app)
+    {
+        var key = app.Id + "|" + (app.InstalledVersion ?? "") + "|" + (app.ExtractedPath ?? "") + "|" + app.Url;
+        lock (Cache) { if (Cache.TryGetValue(key, out var hit)) return hit; }
+        var built = Build(app);
+        lock (Cache)
+        {
+            if (Cache.Count >= CacheCap) Cache.Clear();
+            Cache[key] = built;
+        }
+        return built;
+    }
+
+    private static ImageSource? Build(TrackedApp app)
     {
         try
         {
             var path = InstalledIconPath(app);
             if (path != null)
             {
-                var bmp = new BitmapImage();
+                // Cap the decode: a 192px+ source decoded per row costs memory the list never uses.
+                var bmp = new BitmapImage { DecodePixelWidth = 64 };
                 _ = LoadFromFileAsync(bmp, path);
                 return bmp;
             }
         }
         catch { /* fall back to the avatar */ }
         var uri = UriFor(app.Url);
-        return uri == null ? null : new BitmapImage(uri);
+        return uri == null ? null : new BitmapImage(uri) { DecodePixelWidth = 64 };
     }
 
     private static readonly HashSet<string> _logged = new();

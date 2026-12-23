@@ -37,8 +37,7 @@ public static class SourceCatalog
     /// Sources that serve Windows software. Obtainium-PC is Windows-only: every other
     /// source in this catalog is an Android app store/repository and is not offered for
     /// adding, overriding, searching or importing (its resolver code is kept dormant).
-    private static readonly string[] WindowsSourceNames =
-        { "GitHub", "GitLab", "Forgejo (Codeberg)", "SourceForge", "SourceHut", "itch.io", "Jenkins", "HTML", "Direct File Link" };
+    private static readonly string[] WindowsSourceNames = SourceNames.Windows;
 
     /// All sources that can be picked as an explicit override (upstream's
     /// "Override Source" dropdown), limited to Windows-capable sources.
@@ -49,12 +48,19 @@ public static class SourceCatalog
     /// Android stores, Telegram/NeutronCode Android builds, Uptodown's Android API).
     public static bool IsAndroidOnly(AppSourceBase source) => Array.IndexOf(WindowsSourceNames, source.Name) < 0;
 
+    /// The source name for a URL (or an explicit override), with no AppSourceBase, HttpClient or
+    /// other object built. The list needs this per row and per search keystroke, where resolving a
+    /// source only to read its name allocated a whole source graph.
+    public static bool TryGetSourceName(string url, string? overrideSource, out string? name) =>
+        SourceNames.TryGet(url, overrideSource, out name);
+
     /// True when a stored/imported record resolves to an Android-only source. Records that
     /// cannot be resolved at all are not classified as Android (they are kept as they are).
     public static bool IsAndroidOnlyApp(string url, string? overrideSource, AppSettings settings)
     {
-        try { return IsAndroidOnly(Resolve(url, settings, overrideSource)); }
-        catch (ObtainiumSourceException) { return false; }
+        // Classification is by host/override name only: no source object, no HttpClient.
+        _ = settings;
+        return SourceNames.TryGet(url, overrideSource, out var name) && SourceNames.IsAndroidOnly(name);
     }
 
     public static AppSourceBase ResolveByName(string name, AppSettings settings) => name switch
@@ -90,7 +96,17 @@ public static class SourceCatalog
         _ => throw new InvalidUrlException(name),
     };
 
+    /// Test seam: how many source objects Resolve has built. The pure name helpers must build none,
+    /// which is what keeps the app list from allocating a source graph per row and per keystroke.
+    [ThreadStatic] internal static int SourcesBuilt;
+
     public static AppSourceBase Resolve(string url, AppSettings settings, string? overrideSource = null)
+    {
+        SourcesBuilt++;
+        return ResolveCore(url, settings, overrideSource);
+    }
+
+    private static AppSourceBase ResolveCore(string url, AppSettings settings, string? overrideSource = null)
     {
         if (!string.IsNullOrEmpty(overrideSource)) return ResolveByName(overrideSource, settings);
         var host = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host.ToLowerInvariant() : "";

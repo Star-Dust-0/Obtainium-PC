@@ -67,6 +67,10 @@ namespace ObtainiumPC
             MainWindowInstance = _window;
             Services.Notifications.Notifier.Initialize(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
             _window.Activate();
+            // Started by the sign-in entry ("--minimized"): go to the tray instead of the screen.
+            if (Services.Settings.StartupRegistration.StartedMinimized(Environment.GetCommandLineArgs())
+                && _window is MainWindow startedWindow)
+                startedWindow.StartHiddenToTray();
         }
 
         /// Routes an obtainium:// link from a command line to the shell once
@@ -80,7 +84,13 @@ namespace ObtainiumPC
                 PendingDeepLink = link;
         }
 
-        public static async Task InitAsync()
+        private static Task? _initTask;
+
+        /// Concurrent callers (every page, the background check, a deep link) share one initialization.
+        /// The old guard let two runs overlap: both loaded the store and both subscribed Loc.Changed.
+        public static Task InitAsync() => _initTask ??= InitCoreAsync();
+
+        private static async Task InitCoreAsync()
         {
             if (Initialized) return;
             Settings = AppSettings.Load();
@@ -92,6 +102,10 @@ namespace ObtainiumPC
                 if (MainWindowInstance is MainWindow mw)
                     mw.DispatcherQueue.TryEnqueue(() => mw.ApplyLocalization());
             };
+            // The GitHub ETag cache persists only in the real app (never in unit-test processes).
+            Services.Store.EtagStore.EnablePersistence();
+            // Packaged apps (MSIX/AppX) are read through WinRT by the app; the service itself stays pure.
+            Services.Detection.InstalledAppsService.MsixReaderOverride ??= Services.Detection.MsixPackageReader.List;
             Store = new AppStore();
             Updater = new AppUpdateService(Settings);
             Services.Logging.AppLogger.PurgeOld();
@@ -239,11 +253,15 @@ namespace ObtainiumPC
         // lib/providers/apps_provider.dart scheduleAutoExport: a 2s debounce
         // coalesces bursts of saves into one apps-only export file.
         private static System.Threading.Timer? _autoExportTimer;
+        private static readonly object AutoExportGate = new();
+
         public static void ScheduleAutoExport()
         {
             if (!Settings.AutoExportOnChanges || string.IsNullOrEmpty(Settings.AutoExportPath)) return;
-            _autoExportTimer?.Dispose();
-            _autoExportTimer = new System.Threading.Timer(_ =>
+            lock (AutoExportGate)
+            {
+                _autoExportTimer?.Dispose();
+                _autoExportTimer = new System.Threading.Timer(_ =>
             {
                 try
                 {
@@ -265,6 +283,7 @@ namespace ObtainiumPC
                     Services.Logging.AppLogger.Warn("Auto-export failed", ex);
                 }
             }, null, 2000, System.Threading.Timeout.Infinite);
+            }
         }
     }
 }

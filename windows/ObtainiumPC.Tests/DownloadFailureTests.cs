@@ -38,7 +38,7 @@ public class DownloadFailureTests
     }
 
     [Fact]
-    public async Task Connection_dropped_mid_download_leaves_no_partial_file()
+    public async Task A_dropped_connection_keeps_the_partial_file_for_a_resume_but_never_promotes_it()
     {
         var name = "dropped-" + Guid.NewGuid().ToString("N") + ".exe";
         var (err, target) = await Run(async ctx =>
@@ -49,8 +49,47 @@ public class DownloadFailureTests
             ctx.Response.Abort();
         }, name);
         Assert.NotNull(err);
+        // Never under the real name...
         Assert.False(File.Exists(target));
-        Assert.False(File.Exists(target + ".part"));
+        // ...but the bytes and their sidecar stay, so the retry can continue with a Range request.
+        Assert.True(File.Exists(target + ".part"));
+        Assert.True(File.Exists(target + ".part.meta"));
+    }
+
+    [Fact]
+    public async Task A_retry_continues_the_partial_file_with_a_range_request()
+    {
+        var name = "resume-" + Guid.NewGuid().ToString("N") + ".exe";
+        var body = ValidPe();
+        var port = FreePort();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        Directory.CreateDirectory(DownloadService.DownloadDir);
+        var target = Path.Combine(DownloadService.DownloadDir, name);
+        var part = target + ".part";
+        File.WriteAllBytes(part, body.Take(200).ToArray()); // an earlier attempt stopped at 200 bytes
+        File.WriteAllText(part + ".meta", new PartMeta($"http://127.0.0.1:{port}/f", "\"v1\"", null, body.Length).ToJson());
+        string? range = null, ifRange = null;
+        var serve = Task.Run(async () =>
+        {
+            var ctx = await listener.GetContextAsync();
+            range = ctx.Request.Headers["Range"];
+            ifRange = ctx.Request.Headers["If-Range"];
+            var rest = body.Skip(200).ToArray();
+            ctx.Response.StatusCode = 206;
+            ctx.Response.AddHeader("Content-Range", $"bytes 200-{body.Length - 1}/{body.Length}");
+            ctx.Response.ContentLength64 = rest.Length;
+            await ctx.Response.OutputStream.WriteAsync(rest);
+            ctx.Response.Close();
+        });
+        await new DownloadService(retries: 0).DownloadAsync($"http://127.0.0.1:{port}/f", name);
+        await Task.WhenAny(serve, Task.Delay(3000));
+        Assert.Equal("bytes=200-", range);
+        Assert.Equal("\"v1\"", ifRange);
+        Assert.Equal(body, File.ReadAllBytes(target));
+        Assert.False(File.Exists(part));
+        Assert.False(File.Exists(part + ".meta"));
     }
 
     [Fact]

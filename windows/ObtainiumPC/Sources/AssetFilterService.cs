@@ -112,8 +112,12 @@ public static class AssetFilterService
     // Portable (zip-only) releases
     // ------------------------------------------------------------------
 
+    /// <summary>Archives a portable app can be shipped in: .zip, and .tar.gz/.tgz.</summary>
     public static bool IsZipArchive(string name) =>
-        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".7z", StringComparison.OrdinalIgnoreCase);
 
     /// Zips that accompany a release without being the app itself (symbols, sources, docs, ...).
     private static readonly Regex AuxiliaryArchiveRegex = new(

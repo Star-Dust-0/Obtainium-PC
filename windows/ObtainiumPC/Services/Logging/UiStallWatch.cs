@@ -7,7 +7,7 @@ namespace ObtainiumPC.Services.Logging;
 /// Diagnostic only. A 500 ms timer on the UI thread notes when it fires much later than due, which means the
 /// UI thread was busy or blocked in between. Logs the delay and the number of running downloads, nothing else.
 /// </summary>
-public sealed class UiStallWatch
+public sealed class UiStallWatch : IDisposable
 {
     private const int IntervalMs = 500;
     private const int ReportOverMs = 2000;
@@ -30,4 +30,10 @@ public sealed class UiStallWatch
     }
 
     public void Start() { _last = Environment.TickCount64; _timer.Start(); }
+
+    /// Stops the timer. A running DispatcherQueueTimer keeps the queue (and this object) alive after
+    /// the window is gone.
+    public void Stop() { try { _timer.Stop(); } catch { } }
+
+    public void Dispose() => Stop();
 }

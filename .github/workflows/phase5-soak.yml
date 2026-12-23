@@ -1,0 +1,72 @@
+# ============================================================================
+# phase5-soak - Phase 5 verification: memory/handle soak + UI responsiveness
+# ============================================================================
+# MANUAL TRIGGER ONLY. Runs the built app on a headless Windows runner and
+# drives its UI with UI Automation:
+#   1. Apps <-> Settings <-> AddApp <-> Logs, 30 cycles, forced GC each cycle:
+#      managed heap, working set and handle count must stay flat.
+#   2. Three update-check cycles: handle count must return to baseline.
+#   3. Four concurrent downloads while typing in the search box, scrolling the
+#      app list and opening the Downloads flyout: the log must contain no
+#      UiStallWatch stall warning, and the flyout Cancel button must respond.
+# Screenshots of each phase are uploaded as the phase5-soak-shots artifact.
+# ============================================================================
+name: phase5-soak
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: phase5-soak
+  cancel-in-progress: true
+
+jobs:
+  soak:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report the checked-out commit
+        run: |
+          git rev-parse HEAD
+          git log -1 --oneline
+
+      - name: Restore
+        run: msbuild windows/ObtainiumPC.sln /t:Restore /p:Configuration=Release /p:Platform=x64
+
+      - name: Build
+        run: msbuild windows/ObtainiumPC.sln /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true
+
+      - name: Seed two tracked apps (GitHub source)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'ObtainiumPC'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $apps = @'
+          [
+            {"id":"BurntSushi/ripgrep","url":"https://github.com/BurntSushi/ripgrep","name":"ripgrep","author":"BurntSushi","installedVersion":null,"additionalSettings":"{\"trackOnly\":false}"},
+            {"id":"sharkdp/fd","url":"https://github.com/sharkdp/fd","name":"fd","author":"sharkdp","installedVersion":null,"additionalSettings":"{\"trackOnly\":false}"}
+          ]
+          '@
+          Set-Content -Path (Join-Path $dir 'apps.json') -Value $apps -Encoding UTF8
+          Get-ChildItem $dir | Format-Table Name, Length
+
+      - name: Run the soak and responsiveness script
+        shell: pwsh
+        run: ./.github/phase5/Run-Phase5Soak.ps1 -ShotsDir "${{ github.workspace }}/phase5-shots"
+
+      - name: Preserve app logs
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'ObtainiumPC\logs'
+          if (Test-Path $dir) { Copy-Item "$dir\*" "${{ github.workspace }}/phase5-shots" -Force -ErrorAction SilentlyContinue }
+          Get-ChildItem "${{ github.workspace }}/phase5-shots" | Format-Table Name, Length
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase5-soak-shots
+          path: phase5-shots
+          if-no-files-found: warn

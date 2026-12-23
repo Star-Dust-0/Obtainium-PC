@@ -57,3 +57,6 @@ node_modules/
 
 # FVM Version Cache
 .fvm/
+# .NET build output (never commit these)
+**/bin/
+**/obj/

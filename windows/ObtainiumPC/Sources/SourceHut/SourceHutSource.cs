@@ -22,7 +22,6 @@ public sealed class SourceHutSource : AppSourceBase
     private static HttpClient CreateDefaultClient()
     {
         var client = ObtainiumHttp.CreateClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
         return client;
     }
 

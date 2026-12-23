@@ -111,7 +111,9 @@ public sealed class AppStore
             // Atomic: write a sibling temp file, then replace. A crash or full disk
             // mid-write leaves the previous apps.json intact instead of a truncated one.
             var tmp = FilePath + ".tmp";
-            await File.WriteAllTextAsync(tmp, SerializeForDisk(snapshot));
+            // Serialization is CPU work over the whole list: keep it off the calling (UI) thread.
+            var json = await Task.Run(() => SerializeForDisk(snapshot));
+            await File.WriteAllTextAsync(tmp, json);
             if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
             else File.Move(tmp, FilePath);
         }
@@ -125,6 +127,10 @@ public sealed class AppStore
     /// original blob and written back unchanged.
     internal static string SerializeForDisk(List<TrackedApp> apps)
     {
+        // Fast path: nothing to encrypt means the plain serialization is the answer. The JsonNode
+        // round-trip (parse the whole list, rewrite it, serialize again) was done on every save.
+        if (!apps.Any(a => a.LockedSecrets.Count > 0 || a.AdditionalSettings.Keys.Any(IsCredentialKey)))
+            return JsonSerializer.Serialize(apps, JsonOpts);
         var arr = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(apps, JsonOpts))!.AsArray();
         for (int i = 0; i < apps.Count; i++)
         {
@@ -137,6 +143,8 @@ public sealed class AppStore
             foreach (var kv in apps[i].LockedSecrets)
                 if (!o.TryGetValue(kv.Key, out var cur) || cur.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(cur.GetString()))
                     o[kv.Key] = JsonSerializer.SerializeToElement(kv.Value);
+            // A string on purpose: TrackedApp stores its settings as JSON text in that property, so the
+            // value on disk is a JSON string that the model parses back. An object here would not load.
             arr[i]!["additionalSettings"] = JsonSerializer.Serialize(o);
         }
         return arr.ToJsonString(JsonOpts);

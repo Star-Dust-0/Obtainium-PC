@@ -26,4 +26,35 @@ public class ExeIconResourceTests
         }
         Assert.True(checkedAny, "no system exe with an icon resource was found to check");
     }
+
+    /// Phase 5 checklist: a string-named RT_GROUP_ICON ("MAINICON" in Delphi/Qt/Electron/Go apps) used to
+    /// crash the reader, because the resource name pointer was kept past the callback and read freed memory.
+    /// The name is now resolved inside the callback, so every candidate must either yield a valid .ico or
+    /// return null - never take the process down.
+    [Fact]
+    public void Reading_icon_resources_never_crashes_on_any_candidate()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var candidates = new List<string>
+        {
+            Path.Combine(win, "explorer.exe"),
+            Path.Combine(sys, "notepad.exe"),
+            Path.Combine(sys, "mmc.exe"),
+            Path.Combine(sys, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            Path.Combine(programFiles, "dotnet", "dotnet.exe"),
+        };
+        foreach (var exe in candidates.Where(File.Exists))
+        {
+            var ico = ExeIconResource.TryBuildIco(exe); // must not throw, whatever the resource naming
+            if (ico == null) continue;
+            Assert.Equal(0, BitConverter.ToUInt16(ico, 0));            // reserved
+            Assert.Equal(1, BitConverter.ToUInt16(ico, 2));            // type: icon
+            var count = BitConverter.ToUInt16(ico, 4);
+            Assert.InRange(count, (ushort)1, (ushort)64);
+            Assert.True(ico.Length > 6 + 16 * count);                  // the frame data follows the directory
+        }
+    }
 }

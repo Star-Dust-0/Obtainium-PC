@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using ObtainiumPC.Services.Download;
+using ObtainiumPC.Services.Localization;
 using ObtainiumPC.Services.Logging;
 
 namespace ObtainiumPC.Services.Notifications;
@@ -18,8 +19,6 @@ namespace ObtainiumPC.Services.Notifications;
 internal sealed class TrayFlyoutMenu
 {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
     [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -32,7 +31,8 @@ internal sealed class TrayFlyoutMenu
         {
             var h = GetForegroundWindow(); var cls = new System.Text.StringBuilder(128); var ttl = new System.Text.StringBuilder(128);
             GetClassName(h, cls, 128); GetWindowText(h, ttl, 128); GetWindowThreadProcessId(h, out var pid);
-            string pn; try { pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { pn = "?"; }
+            string pn;
+            try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); pn = p.ProcessName; } catch { pn = "?"; }
             return $"foreground hwnd={h} class='{cls}' title='{ttl}' process={pn}({pid}) ownPid={Environment.ProcessId}";
         }
         catch (Exception e) { return "foreground unknown: " + e.Message; }
@@ -104,8 +104,8 @@ internal sealed class TrayFlyoutMenu
                 }
             };
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_host);
-            var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
-            SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)ex);
+            // 32-bit-safe: GetWindowLongPtrW does not exist in 32-bit user32.
+            Services.Native.WindowInterop.AddExtendedStyle(hwnd, WS_EX_LAYERED | WS_EX_TOOLWINDOW);
             SetLayeredWindowAttributes(hwnd, 0, 0, 2); // LWA_ALPHA, fully transparent host
         }
         var host = _host; var anchor = _anchor!;
@@ -146,19 +146,17 @@ internal sealed class TrayFlyoutMenu
             it.Click += (_, _) => host.DispatcherQueue.TryEnqueue(() => { try { a(); } catch (Exception e) { AppLogger.Warn("Tray menu action failed", e); } });
             return it;
         }
-        flyout.Items.Add(Item("Open Obtainium-PC", "\uE8A7", _open));
-        flyout.Items.Add(Item(active > 0 ? $"Downloads ({active} running)" : "Downloads", "\uE896", _downloads));
-        flyout.Items.Add(Item("Cancel all downloads", "\uE711", _cancelAll, active > 0));
-        flyout.Items.Add(Item("Check for updates", "\uE72C", _check));
+        flyout.Items.Add(Item(Loc.T("Open Obtainium-PC"), "\uE8A7", _open));
+        flyout.Items.Add(Item(active > 0 ? string.Format(Loc.T("Downloads ({0} running)"), active) : Loc.T("Downloads"), "\uE896", _downloads));
+        flyout.Items.Add(Item(Loc.T("Cancel all downloads"), "\uE711", _cancelAll, active > 0));
+        flyout.Items.Add(Item(Loc.T("Check for updates"), "\uE72C", _check));
         flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(Item("Exit", "\uE7E8", _exit));
+        flyout.Items.Add(Item(Loc.T("Exit"), "\uE7E8", _exit));
         flyout.Closed += (_, _) => host.DispatcherQueue.TryEnqueue(() => { try { host.AppWindow.Hide(); } catch { } });
         // The default presenter paints its own opaque surface over any system backdrop. Make the
         // presenter background a light tint so the acrylic behind the popup can show through.
         try
         {
-            var dark = (anchor.ActualTheme == ElementTheme.Dark);
-            var tint = dark ? Windows.UI.Color.FromArgb(0x66, 0x20, 0x20, 0x20) : Windows.UI.Color.FromArgb(0x66, 0xF3, 0xF3, 0xF3);
             var style = new Style(typeof(MenuFlyoutPresenter));
             if (Application.Current.Resources.TryGetValue("DefaultMenuFlyoutPresenterStyle", out var baseStyle) && baseStyle is Style bs) style.BasedOn = bs;
             style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Microsoft.UI.Colors.Transparent)));

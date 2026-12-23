@@ -13,6 +13,10 @@ namespace ObtainiumPC.Pages
     {
         private TrackedApp? _app;
 
+        /// Set by UnsubscribeAll. A callback queued before the page was torn down (a progress tick, an
+        /// install check finishing) must not touch a page that is no longer live.
+        private bool _isUnloaded;
+
         public AppDetailPage()
         {
             this.InitializeComponent();
@@ -30,18 +34,22 @@ namespace ObtainiumPC.Pages
                 BackButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, back);
                 Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(BackButton, back);
             };
+            // A page inside the Apps split view's DetailFrame is dropped without OnNavigatedFrom when
+            // the main frame navigates elsewhere; Unloaded is the event that always fires.
+            Unloaded += (_, _) => UnsubscribeAll();
         }
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _isUnloaded = false;
             Services.Download.DownloadRegistry.ListChanged -= OnRegistryListChanged;
             Services.Download.DownloadRegistry.ListChanged += OnRegistryListChanged;
             Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdatedElsewhere;
             Services.Updates.BackgroundUpdateService.Instance.AppsUpdated += OnAppsUpdatedElsewhere;
             await App.InitAsync();
             var id = e.Parameter as string;
-            _app = App.TrackedApps.FirstOrDefault(a => a.Id == id);
+            _app = App.SnapshotApps().FirstOrDefault(a => a.Id == id);
             if (_app == null)
             {
                 LeaveDetail();
@@ -63,12 +71,31 @@ namespace ObtainiumPC.Pages
             {
                 await App.Updater.CheckAppAsync(_app.Url, _app.AdditionalSettings, _app);
                 await App.SaveAppsAsync();
+                if (_isUnloaded) return;
                 Render();
             }
             catch (Exception ex)
             {
                 Services.Logging.AppLogger.Warn($"Detail-page update check failed for {_app.FinalName}", ex);
             }
+        }
+
+        /// Called by AppsPage when the split view's detail pane is discarded: the page then has no
+        /// navigation event of its own.
+        internal void Detach() => UnsubscribeAll();
+
+        /// Detaches every static/global subscription. Idempotent, and safe to call twice (OnNavigatedFrom
+        /// and Unloaded both reach it).
+        private void UnsubscribeAll()
+        {
+            _isUnloaded = true;
+            try
+            {
+                Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdatedElsewhere;
+                Services.Download.DownloadRegistry.ListChanged -= OnRegistryListChanged;
+                DetachInFlightDownload();
+            }
+            catch (Exception ex) { Services.Logging.AppLogger.Warn("Detail page unsubscribe failed", ex); }
         }
 
         private async void SourceLink_Click(object sender, RoutedEventArgs e)
@@ -97,7 +124,7 @@ namespace ObtainiumPC.Pages
                 var headers = src?.GetDownloadRequestHeaders(url, app.Url, app.AdditionalSettings);
                 var size = await Services.Download.DownloadService.ProbeSizeAsync(url, pat, headers);
                 // Ignore a result for a different release or app than the one now shown.
-                if (size == null || _app != app || app.LatestVersion != version) return;
+                if (_isUnloaded || size == null || _app != app || app.LatestVersion != version) return;
                 app.RecordAssetSize(size.Value, assetUrl);
                 await App.SaveAppsAsync();
                 Render();
@@ -139,6 +166,8 @@ namespace ObtainiumPC.Pages
             // standard), when the recorded install matches the latest version.
             var trackOnly = _app.AdditionalSettings.TryGetValue("trackOnly", out var to)
                 && to.ValueKind == System.Text.Json.JsonValueKind.True;
+            UninstallPortableButton.Visibility = string.IsNullOrEmpty(_app.ExtractedPath) ? Visibility.Collapsed : Visibility.Visible;
+            _ = RefreshRollbackButtonAsync();
             ResetInstallButton.Visibility = trackOnly
                 && _app.InstalledVersion != null
                 && _app.InstalledVersion == _app.LatestVersion
@@ -233,6 +262,25 @@ namespace ObtainiumPC.Pages
         {
             var selected = -1;
             var panel = new StackPanel { Spacing = 4 };
+            // Release notes and how big this update is, shown before the file is picked.
+            var change = Services.Versioning.VersionChangeClassifier.Classify(_app?.InstalledVersion, _app?.LatestVersion);
+            var changeLabel = Services.Versioning.VersionChangeClassifier.Describe(change);
+            if (changeLabel.Length > 0)
+                panel.Children.Add(new TextBlock
+                {
+                    Text = changeLabel + (_app?.InstalledVersion is { Length: > 0 } installedText && _app.LatestVersion is { Length: > 0 } latestText
+                        ? ": " + installedText + " -> " + latestText : ""),
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Margin = new Thickness(0, 0, 0, 6),
+                });
+            var notes = _app?.ChangeLog;
+            if (!string.IsNullOrWhiteSpace(notes))
+            {
+                var notesView = new ScrollViewer { MaxHeight = 200, Margin = new Thickness(0, 0, 0, 10), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                try { notesView.Content = Services.MarkdownRenderer.Render(notes!); }
+                catch { notesView.Content = new TextBlock { Text = notes, TextWrapping = TextWrapping.Wrap }; }
+                panel.Children.Add(notesView);
+            }
             var radios = new List<RadioButton>();
             for (var i = 0; i < assets.Count; i++)
             {
@@ -288,12 +336,17 @@ namespace ObtainiumPC.Pages
         private void OnAttachedChanged()
         {
             var entry = _attached;
-            if (entry != null) DispatcherQueue.TryEnqueue(() => ApplyDownloadProgress(entry));
+            if (entry != null) DispatcherQueue.TryEnqueue(() => { if (!_isUnloaded) ApplyDownloadProgress(entry); });
         }
 
         private void OnAttachedEnded()
         {
-            DispatcherQueue.TryEnqueue(() => { DetachInFlightDownload(); if (_app != null) Render(); });
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isUnloaded) return;
+                DetachInFlightDownload();
+                if (_app != null) Render();
+            });
         }
 
         private void ApplyDownloadProgress(Services.Download.DownloadEntry entry)
@@ -310,6 +363,7 @@ namespace ObtainiumPC.Pages
 
         private void OnRegistryListChanged() => DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isUnloaded) return;
             if (_app != null && Services.Download.DownloadRegistry.Get(_app.Id) != null && !ReferenceEquals(_attached, Services.Download.DownloadRegistry.Get(_app.Id)))
                 AttachInFlightDownload();
             // The independent install check confirmed the new version: show it (and the Update state) now.
@@ -324,8 +378,8 @@ namespace ObtainiumPC.Pages
         /// the stored app: show its new latest version, last-check time and Update state here too.
         private void OnAppsUpdatedElsewhere(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
         {
-            if (_app == null) return;
-            var fresh = App.TrackedApps.FirstOrDefault(a => a.Id == _app.Id);
+            if (_isUnloaded || _app == null) return;
+            var fresh = App.SnapshotApps().FirstOrDefault(a => a.Id == _app.Id);
             if (fresh == null) return;
             _app = fresh;
             Render();
@@ -333,9 +387,7 @@ namespace ObtainiumPC.Pages
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
-            Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdatedElsewhere;
-            Services.Download.DownloadRegistry.ListChanged -= OnRegistryListChanged;
-            DetachInFlightDownload();
+            UnsubscribeAll();
             base.OnNavigatedFrom(e);
         }
 
@@ -416,6 +468,8 @@ namespace ObtainiumPC.Pages
             var picked = await PickAssetAsync(assets, index);
             if (picked < 0) return;
             var asset = assets[picked];
+            // Remember the variant (version-normalized) so the next release preselects it.
+            _app.PreferredAssetPattern = AssetScoringService.PatternFor(asset.Key);
             var entry = Services.Download.DownloadRegistry.TryBegin(_app.Id, asset.Key, _app.FinalName);
             if (entry == null)
             {
@@ -443,6 +497,10 @@ namespace ObtainiumPC.Pages
                     }
                 });
                 var fetched = await Services.Download.DownloadCoordinator.FetchAsync(_app, asset, entry, ui);
+                // Authenticode: a release signed by a different publisher than the installed one is
+                // surfaced before the installer runs (the file is already on disk either way).
+                if (fetched.SignatureWarning is { } signatureWarning)
+                    Show(InfoBarSeverity.Warning, signatureWarning);
                 var path = fetched.Path;
                 var installable = fetched.Installable;
                 outcome = installable ? Services.Download.DownloadState.InstallerOpened : Services.Download.DownloadState.Saved;
@@ -709,6 +767,93 @@ Show(InfoBarSeverity.Warning, Services.Localization.Loc.T("No installed version 
                 Show(InfoBarSeverity.Error, Services.Localization.Loc.T("Update check failed on the new URL: ") + Services.Localization.SourceErrorText.Describe(ex, Services.Localization.Loc.T));
             }
             Render();
+        }
+
+        /// The retained previous installer lives on disk, so the lookup runs off the UI thread.
+        private async Task RefreshRollbackButtonAsync()
+        {
+            var app = _app;
+            if (app == null) { RollbackButton.Visibility = Visibility.Collapsed; return; }
+            try
+            {
+                var candidate = await Task.Run(() => Services.Download.DownloadCoordinator.RollbackCandidate(app));
+                if (!ReferenceEquals(app, _app)) return; // the page moved to another app meanwhile
+                RollbackButton.Visibility = candidate != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                Services.Logging.AppLogger.Warn("Rollback lookup failed", ex);
+                RollbackButton.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        /// 1-click rollback: open the older installer the cache kept, after saying which one it is.
+        private async void Rollback_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (_app == null) return;
+                var app = _app;
+                var candidate = await Task.Run(() => Services.Download.DownloadCoordinator.RollbackCandidate(app));
+                if (candidate == null)
+                {
+                    Show(InfoBarSeverity.Informational, "No older installer is kept for this app.");
+                    RollbackButton.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                var dialog = new ThemedContentDialog
+                {
+                    Title = "Roll back to the previous version",
+                    Content = "Obtainium-PC will open the installer it kept for this app: " + candidate.FileName
+                        + ", saved " + candidate.WrittenAt.LocalDateTime.ToString("g") + ". It installs the same way an update does.",
+                    PrimaryButtonText = "Roll back",
+                    CloseButtonText = "Cancel",
+                    XamlRoot = XamlRoot,
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                if (!Services.Download.DownloadCoordinator.Rollback(app))
+                    Show(InfoBarSeverity.Warning, "The retained installer could not be opened. It may have been removed.");
+            }
+            catch (Exception ex)
+            {
+                Services.Logging.AppLogger.Warn("Rollback failed", ex);
+                Show(InfoBarSeverity.Error, "The rollback could not be started.");
+            }
+        }
+
+        /// Removes a portable app completely: extracted folder, Start Menu shortcut and CLI shims.
+        private async void UninstallPortable_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (_app == null || string.IsNullOrEmpty(_app.ExtractedPath)) return;
+                var app = _app;
+                var folder = app.ExtractedPath!;
+                var running = await Task.Run(() => Services.Download.PortableLockCheck.BlockingProcesses(folder));
+                if (running.Count > 0)
+                {
+                    Show(InfoBarSeverity.Warning, string.Join(", ", running.Select(p => p.ProcessName).Distinct())
+                        + " is running from this app's folder. Close it, then uninstall.");
+                    return;
+                }
+                var dialog = new ThemedContentDialog
+                {
+                    Title = "Uninstall " + app.FinalName,
+                    Content = "This deletes the extracted folder " + folder
+                        + ", its Start Menu shortcut and its command-line shims. Your own files elsewhere are not touched.",
+                    PrimaryButtonText = "Uninstall",
+                    CloseButtonText = "Cancel",
+                    XamlRoot = XamlRoot,
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await Services.Download.DownloadCoordinator.UninstallPortableAsync(app)) Render();
+                else Show(InfoBarSeverity.Warning, "The app could not be removed. Close it and try again.");
+            }
+            catch (Exception ex)
+            {
+                Services.Logging.AppLogger.Warn("Portable uninstall failed", ex);
+                Show(InfoBarSeverity.Error, "The app could not be removed.");
+            }
         }
 
         private async void ResetInstall_Click(object sender, RoutedEventArgs e)

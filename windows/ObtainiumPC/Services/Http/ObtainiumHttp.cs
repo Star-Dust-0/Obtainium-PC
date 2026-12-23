@@ -40,19 +40,57 @@ public static class ObtainiumHttp
         return parts.Length > 2 ? string.Join('.', parts[^2..]) : host;
     }
 
-    public static HttpClient CreateClient(bool allowAutoRedirect = true)
+    // Two process-wide clients: one following redirects, one not. A new HttpClient (and its
+    // handler) per call leaked sockets, handles and TIME_WAIT ports: every source Resolve()
+    // built one, and the app list resolved sources on each row and each keystroke.
+    private static readonly Lazy<HttpClient> Shared = new(() => Build(allowAutoRedirect: true));
+    private static readonly Lazy<HttpClient> SharedNoRedirect = new(() => Build(allowAutoRedirect: false));
+
+    public static HttpClient SharedClient => Shared.Value;
+    public static HttpClient SharedNoRedirectClient => SharedNoRedirect.Value;
+
+    /// The shared clients. Per-request state (Authorization, Accept, If-None-Match) belongs on the
+    /// HttpRequestMessage: mutating DefaultRequestHeaders on a shared client would leak one
+    /// caller's credentials into every other request the app makes.
+    public static HttpClient CreateClient(bool allowAutoRedirect = true) =>
+        allowAutoRedirect ? SharedClient : SharedNoRedirectClient;
+
+    /// Test seam: how many handlers this process built. Two, for its whole life, however many
+    /// callers ask for a client.
+    internal static int HandlersBuilt;
+
+    private static HttpClient Build(bool allowAutoRedirect)
     {
-        var handler = new HttpClientHandler { AllowAutoRedirect = allowAutoRedirect };
-        handler.ServerCertificateCustomValidationCallback = ValidateCertificate;
-        return new HttpClient(handler);
+        System.Threading.Interlocked.Increment(ref HandlersBuilt);
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = allowAutoRedirect,
+            // A tray app runs for days: recycle pooled connections so a DNS change is picked up.
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+            MaxConnectionsPerServer = 8,
+        };
+        handler.SslOptions.RemoteCertificateValidationCallback = OnServerCertificate;
+        var client = new HttpClient(handler);
+        // Set once, at construction: the User-Agent is the same for every request.
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Obtainium-PC");
+        return client;
+    }
+
+    /// SocketsHttpHandler hands the request that owns the connection as the callback's sender.
+    private static bool OnServerCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+    {
+        X509Certificate2? cert = certificate as X509Certificate2;
+        if (cert == null && certificate != null) cert = new X509Certificate2(certificate);
+        return ValidateCertificate(sender as HttpRequestMessage, cert, chain, errors);
     }
 
     // Internal for unit tests; the handler callback is the production entry.
     internal static bool ValidateCertificate(
-        HttpRequestMessage request, X509Certificate2? cert, X509Chain? chain, SslPolicyErrors errors)
+        HttpRequestMessage? request, X509Certificate2? cert, X509Chain? chain, SslPolicyErrors errors)
     {
         if (cert == null) return false;
-        var host = request.RequestUri?.Host ?? "";
+        var host = request?.RequestUri?.Host ?? "";
         var root = ExtractRootHost(host);
         // Dart's HttpClient always verifies hostname and validity on top of a
         // custom SecurityContext; a custom trust store here must never waive
