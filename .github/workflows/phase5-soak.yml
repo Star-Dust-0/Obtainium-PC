@@ -31,6 +31,12 @@ jobs:
           git rev-parse HEAD
           git log -1 --oneline
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: microsoft/setup-msbuild@v2
+
       - name: Restore
         run: msbuild windows/ObtainiumPC.sln /t:Restore /p:Configuration=Release /p:Platform=x64
 
@@ -59,6 +65,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}/phase5-shots" | Out-Null
           $dir = Join-Path $env:LOCALAPPDATA 'ObtainiumPC\logs'
           if (Test-Path $dir) { Copy-Item "$dir\*" "${{ github.workspace }}/phase5-shots" -Force -ErrorAction SilentlyContinue }
           Get-ChildItem "${{ github.workspace }}/phase5-shots" | Format-Table Name, Length
