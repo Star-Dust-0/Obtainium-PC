@@ -3,7 +3,8 @@
     x:Class="ObtainiumPC.Pages.AppsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:ObtainiumPC.Pages">
+    xmlns:local="using:ObtainiumPC.Pages"
+    NavigationCacheMode="Required">
     <Page.Resources>
         <DataTemplate x:Key="GroupHeaderTemplate" x:DataType="local:GroupHeaderRow">
             <Grid Padding="12,10,12,6" ColumnSpacing="8">
