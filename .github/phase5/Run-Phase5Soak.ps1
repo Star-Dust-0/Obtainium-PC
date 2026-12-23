@@ -82,7 +82,7 @@ function Write-ButtonNames {
   try {
     $cond = New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
     $all = $script:AppWindow.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-    $names = foreach ($el in $all) { $el.Current.Name } | Where-Object { $_ } | Select-Object -Unique
+    $names = @(foreach ($el in $all) { $el.Current.Name }) | Where-Object { $_ } | Select-Object -Unique
     Note ("buttons on screen: " + ($names -join ' | '))
   } catch { Note "button name dump failed: $_" }
 }
