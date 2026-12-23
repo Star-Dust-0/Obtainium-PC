@@ -104,6 +104,8 @@ namespace ObtainiumPC
             };
             // The GitHub ETag cache persists only in the real app (never in unit-test processes).
             Services.Store.EtagStore.EnablePersistence();
+            // Phase 5 soak hook: only with OBTAINIUM_DIAG=1, writes diag.txt after a forced GC.
+            Services.Diagnostics.MemoryProbe.StartIfRequested();
             // Packaged apps (MSIX/AppX) are read through WinRT by the app; the service itself stays pure.
             Services.Detection.InstalledAppsService.MsixReaderOverride ??= Services.Detection.MsixPackageReader.List;
             Store = new AppStore();
