@@ -22,8 +22,8 @@ param(
   [string]$ShotsDir = "$PWD/phase5-shots",
   [int]$Cycles = 30,
   [int]$UpdateCycles = 3,
-  [int]$MaxHandleGrowth = 150,
-  [int]$MaxWorkingSetGrowthMb = 120
+  [int]$MaxHandleGrowth = 100,
+  [int]$MaxWorkingSetGrowthMb = 90
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,6 +66,25 @@ function Find-ByName([string]$name, [int]$timeoutSec = 8) {
 function Find-AnyByName([string[]]$names) {
   foreach ($n in $names) { $el = Find-ByName $n 2; if ($el) { return $el } }
   return $null
+}
+
+function Find-ButtonContaining([string]$needle) {
+  $cond = New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+  $all = $script:AppWindow.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  foreach ($el in $all) {
+    $name = $el.Current.Name
+    if ($name -and $name.ToLowerInvariant().Contains($needle.ToLowerInvariant())) { return $el }
+  }
+  return $null
+}
+
+function Write-ButtonNames {
+  try {
+    $cond = New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $all = $script:AppWindow.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    $names = foreach ($el in $all) { $el.Current.Name } | Where-Object { $_ } | Select-Object -Unique
+    Note ("buttons on screen: " + ($names -join ' | '))
+  } catch { Note "button name dump failed: $_" }
 }
 
 function Invoke-Element($el) {
@@ -124,8 +143,14 @@ $views = @(
   @{ Label = 'Add app';  Names = @('Add app', 'Add App', 'Add') },
   @{ Label = 'Logs';     Names = @('Logs', 'Log') }
 )
+# Warm-up: the first visit to each page builds and caches its XAML tree. That one-time cost is
+# not a leak, so the baseline is taken after every view has been shown once.
+foreach ($view in $views) { Invoke-Element (Find-AnyByName $view.Names) | Out-Null; Start-Sleep -Milliseconds 700 }
+[System.GC]::Collect()
+Start-Sleep -Seconds 4
 $baseline = Get-Sample $proc
-Note "phase1 baseline: handles=$($baseline.Handles) ws=$($baseline.WorkingSetMb)MB"
+Note "phase1 baseline (after one warm-up pass): handles=$($baseline.Handles) ws=$($baseline.WorkingSetMb)MB"
+Write-ButtonNames
 $visited = 0
 for ($i = 0; $i -lt $Cycles; $i++) {
   foreach ($view in $views) {
@@ -134,6 +159,10 @@ for ($i = 0; $i -lt $Cycles; $i++) {
     Start-Sleep -Milliseconds 350
   }
   [System.GC]::Collect()
+  if (($i + 1) % 10 -eq 0) {
+    $s = Get-Sample $proc
+    Note "phase1 cycle $($i + 1): handles=$($s.Handles) ws=$($s.WorkingSetMb)MB"
+  }
 }
 Start-Sleep -Seconds 3
 $afterNav = Get-Sample $proc
@@ -149,9 +178,11 @@ if ($wsGrowth -gt $MaxWorkingSetGrowthMb) { Fail "working set grew by $wsGrowth 
 # ---- phase 2: update-check cycles ----------------------------------------
 $appsEl = Find-AnyByName @('Apps', 'All apps'); Invoke-Element $appsEl | Out-Null
 $checkEl = Find-AnyByName @('Check for updates', 'Check updates', 'Check all')
-if (-not $checkEl) { Fail "the Check for updates button was not found" }
+if (-not $checkEl) { $checkEl = Find-ButtonContaining 'update' }
+if (-not $checkEl) { $checkEl = Find-ButtonContaining 'check' }
+if (-not $checkEl) { Fail "the check-for-updates button was not found (see the button names above)" }
 for ($i = 1; $i -le $UpdateCycles; $i++) {
-  Invoke-Element $checkEl | Out-Null
+  if ($checkEl) { Invoke-Element $checkEl | Out-Null }
   Start-Sleep -Seconds 20
   $sample = Get-Sample $proc
   Note "phase2 cycle ${i}: handles=$($sample.Handles) ws=$($sample.WorkingSetMb)MB threads=$($sample.Threads)"
@@ -166,7 +197,7 @@ if ($handleDrift -gt $MaxHandleGrowth) { Fail "handles after $UpdateCycles updat
 # ---- phase 3: responsiveness while a bulk check runs ----------------------
 $logDir = Join-Path $env:LOCALAPPDATA 'ObtainiumPC\logs'
 $logStart = Get-Date
-Invoke-Element $checkEl | Out-Null
+if ($checkEl) { Invoke-Element $checkEl | Out-Null }
 $search = Find-AnyByName @('Search apps', 'Search')
 $flyoutButton = Find-AnyByName @('Downloads', 'Download')
 $typed = 0
