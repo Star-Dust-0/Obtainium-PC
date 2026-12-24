@@ -70,7 +70,7 @@ public static class DownloadCoordinator
         var saveClock = System.Diagnostics.Stopwatch.StartNew();
         await App.SaveAppsAsync().ConfigureAwait(false);
         Logging.AppLogger.Info($"Download of {asset.Key}: apps saved in {saveClock.ElapsedMilliseconds} ms");
-        if (BatchDownloadPlanner.ShouldLaunchInstaller(source?.SupportsInstall, asset.Key)) { entry.SetPhase("Opening the installer..."); await HoldPhaseForTest(); }
+        if (BatchDownloadPlanner.ShouldLaunchInstaller(source?.SupportsInstall, asset.Key)) { entry.SetPhase("Opening the installer..."); await HoldPhaseForTest().ConfigureAwait(false); }
         return new DownloadResult(path, BatchDownloadPlanner.ShouldLaunchInstaller(source?.SupportsInstall, asset.Key), checksum, source,
             SignatureWarning: signatureWarning,
             Extractable: BatchDownloadPlanner.ShouldExtractArchive(source?.SupportsInstall, asset.Key)
@@ -145,7 +145,7 @@ public static class DownloadCoordinator
                 if (proc != null)
                 {
                     using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-                    try { await proc.WaitForExitAsync(cts.Token); } catch { /* timed out or already gone: next one may start */ }
+                    try { await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false); } catch { /* timed out or already gone: next one may start */ }
                 }
             }
             finally { try { proc?.Dispose(); } catch { } }

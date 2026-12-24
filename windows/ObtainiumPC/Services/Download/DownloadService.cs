@@ -143,7 +143,7 @@ public sealed class DownloadService
                 if (append) progress?.Report((received, total)); // show the offset we resumed from
                 var buffer = new byte[81920];
                 int read;
-                while ((read = await input.ReadAsync(buffer, ct)) > 0)
+                while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
                 {
                     await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     received += read;
