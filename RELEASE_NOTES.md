@@ -1,36 +1,35 @@
-# Obtainium-PC 2.2
+# Obtainium-PC 2.2.1
 
-A reliability and capability release: the whole app was taken through a five-phase remediation and upgrade plan, and every phase was verified on Windows before release.
+A hotfix release for six defects found in the 2.2.0 audit: two of them changed what the app
+actually did, the other four are resource and responsiveness fixes.
 
-## Performance and stability
-- One shared HTTP client instead of one per source: fewer sockets, no allocation storm when the source list is built.
-- Downloads, hashing, verification and extraction run off the UI thread, so the window keeps responding while several downloads run.
-- The Apps split view no longer leaks its visual tree when apps are switched.
-- The 32-bit crash in the window-procedure interop is fixed, and the icon reader no longer reads freed memory (a crash on some installers).
-- Logging is queued and non-blocking; the log rotates and keeps the directory it was written for.
+## Fixes
+- **Certificate pinning and the RuStore workaround apply again.** The TLS validation callback read
+  the host from the request object, but the HTTP handler passes the connection's TLS stream, so the
+  host was always empty and no pinned host ever matched. The host now comes from the stream.
+- **Switching language reaches every tab.** The four top-level pages are cached so a tab switch does
+  not rebuild the window; a cached page kept the language it was built in. A language switch now
+  drops the cached pages for its re-navigation and translates the ones still in memory, and it
+  clears the split view's detail pane so the pane is rebuilt in the new language.
+- **The split view's detail pane stays live.** After leaving for Settings and coming back, the pane
+  was no longer subscribed to the download registry or to background checks. It reattaches on
+  return, so a running download's progress and a check that finished elsewhere show up again.
+- **No certificate or native buffer leak when a download's signature is checked.** Both certificate
+  handles are released, and the native string buffer that WinVerifyTrust's file info allocates is
+  freed.
+- **Logging no longer stalls after a burst.** A full log queue drops its oldest lines, and the
+  pending counter never returned to zero, so every later flush waited out its whole timeout. The
+  writer tracks a sequence number instead, and a batch reaches the file in one write instead of one
+  write per line.
+- **App icons load off the UI thread.** The install-path check and the exe icon-resource read that
+  ran for every row while the list filled now run in the background.
+- **Download I/O no longer captures the UI context**: the stream read and the process waits in the
+  download path use `ConfigureAwait(false)`.
 
 ## Downloads
-- Interrupted downloads resume with HTTP Range requests instead of starting over, and a server that cannot resume is handled.
-- A failed or cancelled download can be retried from the Downloads list, and its state is reported honestly (dropped connections keep the partial file).
-
-## Security
-- Windows Authenticode signature check on downloaded installers, with a warning when the signer changes between versions.
-- The zip-slip, zip-bomb, staging and atomic-write protections now cover every archive format the app unpacks.
-
-## New in 2.2
-- **MSIX / AppX packages** appear in the installed-apps listing next to registry programs.
-- **Optional silent installs**: Inno Setup, NSIS and MSI installers can install unattended, and MSIX packages install without the App Installer window. Off by default, switchable per app, with custom arguments.
-- **Portable apps**: `.zip`, `.tar.gz`/`.tgz` and `.7z` archives extract through the same guarded staging path; an optional Start Menu shortcut, command-line shims added to PATH, a running-process check before an update or removal, and a complete "Uninstall portable app" action.
-- **Rollback**: the previous installer kept in the download cache can be installed again from the app page.
-- **Smarter asset choice**: arch, installer-vs-portable and scope are scored, and a manual pick is remembered as a pattern for later releases.
-- **Persistent ETags** so restarts do not spend the GitHub rate limit.
-- **Start with Windows, minimized to the notification area.**
-- **Release notes and a Major/Minor/Patch label** in the update dialog before a file is picked.
-
-## Downloads
-- Obtainium-PC-v2.2.0-win-x64-Setup.exe: installer, with an optional desktop shortcut. Needs administrator permission.
-- Obtainium-PC-v2.2.0-win-x64-portable.zip: unzip anywhere and run ObtainiumPC.exe.
+- Obtainium-PC-v2.2.1-win-x64-Setup.exe: installer, with an optional desktop shortcut. Needs
+  administrator permission.
+- Obtainium-PC-v2.2.1-win-x64-portable.zip: unzip anywhere and run ObtainiumPC.exe.
 - SHA256SUMS.txt: checksums of both files.
 
 Requires Windows 10 1809 or newer, 64-bit.
-
