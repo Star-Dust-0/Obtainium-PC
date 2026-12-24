@@ -77,20 +77,58 @@ public static class ObtainiumHttp
         return client;
     }
 
-    /// SocketsHttpHandler hands the request that owns the connection as the callback's sender.
-    private static bool OnServerCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+    /// SocketsHttpHandler hands the SslStream that owns the connection as the callback's sender,
+    /// never the HttpRequestMessage (that is HttpClientHandler.ServerCertificateCustomValidationCallback
+    /// behavior). The host therefore comes from SslStream.TargetHostName; reading it from a request
+    /// here always produced "", so pinning and the RuStore root never matched a host.
+    internal static bool OnServerCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+        => OnServerCertificate(HostFromSender(sender), certificate, chain, errors);
+
+    /// The host a handler's sender stands for. SocketsHttpHandler passes the connection's
+    /// SslStream (host from TargetHostName); the HttpRequestMessage shape is kept for handlers
+    /// that pass one, and for tests.
+    internal static string HostFromSender(object sender) =>
+        (sender as SslStream)?.TargetHostName
+        ?? (sender as HttpRequestMessage)?.RequestUri?.Host
+        ?? "";
+
+    internal static bool OnServerCertificate(string host, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
     {
-        X509Certificate2? cert = certificate as X509Certificate2;
-        if (cert == null && certificate != null) cert = new X509Certificate2(certificate);
-        return ValidateCertificate(sender as HttpRequestMessage, cert, chain, errors);
+        X509Certificate2? owned = null;
+        try
+        {
+            var cert = certificate as X509Certificate2;
+            if (cert == null && certificate != null)
+            {
+                // The handler owns what it passes; a copy made here is ours to dispose.
+                owned = new X509Certificate2(certificate);
+                cert = owned;
+            }
+            return ValidateCertificate(host, cert, chain, errors);
+        }
+        finally
+        {
+            if (owned != null)
+            {
+                owned.Dispose();
+                Interlocked.Increment(ref OwnedCertificateCopiesDisposed);
+            }
+        }
     }
+
+    /// Test seam: copies of a handler-owned certificate that OnServerCertificate disposed. Each
+    /// callback that had to copy a base X509Certificate must add exactly one.
+    internal static int OwnedCertificateCopiesDisposed;
 
     // Internal for unit tests; the handler callback is the production entry.
     internal static bool ValidateCertificate(
         HttpRequestMessage? request, X509Certificate2? cert, X509Chain? chain, SslPolicyErrors errors)
+        => ValidateCertificate(request?.RequestUri?.Host ?? "", cert, chain, errors);
+
+    internal static bool ValidateCertificate(
+        string host, X509Certificate2? cert, X509Chain? chain, SslPolicyErrors errors)
     {
         if (cert == null) return false;
-        var host = request?.RequestUri?.Host ?? "";
         var root = ExtractRootHost(host);
         // Dart's HttpClient always verifies hostname and validity on top of a
         // custom SecurityContext; a custom trust store here must never waive

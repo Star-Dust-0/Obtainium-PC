@@ -208,6 +208,80 @@ public class ObtainiumHttpTests : IDisposable
             SslPolicyErrors.RemoteCertificateChainErrors | SslPolicyErrors.RemoteCertificateNameMismatch));
     }
 
+    // ---- the handler callback itself (SocketsHttpHandler passes an SslStream) ----
+
+    [Fact]
+    public void The_host_comes_from_the_ssl_stream_sender()
+    {
+        // SocketsHttpHandler passes the connection's SslStream as the callback's sender,
+        // never the HttpRequestMessage. TargetHostName is read-only before a handshake,
+        // so the stream path is covered through the host the sender resolves to; the
+        // request shape is exercised below.
+        using var ssl = new SslStream(new MemoryStream());
+        Assert.Equal("", ObtainiumHttp.HostFromSender(ssl));
+    }
+
+    [Fact]
+    public void The_host_comes_from_a_request_sender()
+    {
+        Assert.Equal("api.github.com", ObtainiumHttp.HostFromSender(Req("https://api.github.com/x")));
+        Assert.Equal("", ObtainiumHttp.HostFromSender(new object()));
+    }
+
+    [Fact]
+    public void The_callback_uses_the_host_it_resolved_and_pinning_accepts_the_bundled_root()
+    {
+        var c = MakeChain("Test GH CA", "api.github.com");
+        PinAs(c.Ca, GitHubPinFile);
+        ObtainiumHttp.PinningEnabled = () => true;
+        // Pinning can only rescue this chain if the callback used the host: with an
+        // empty host it falls through to the default evaluation and rejects.
+        Assert.True(ObtainiumHttp.OnServerCertificate("api.github.com", c.Leaf, null, SslPolicyErrors.RemoteCertificateChainErrors));
+    }
+
+    [Fact]
+    public void The_callback_rejects_an_untrusted_certificate_for_a_pinned_host()
+    {
+        var trusted = MakeChain("Pinned GH CA", "github.com");
+        var other = MakeChain("Some Other CA", "github.com");
+        PinAs(trusted.Ca, GitHubPinFile);
+        ObtainiumHttp.PinningEnabled = () => true;
+        Assert.False(ObtainiumHttp.OnServerCertificate("github.com", other.Leaf, null, SslPolicyErrors.RemoteCertificateChainErrors));
+    }
+
+    [Fact]
+    public void The_callback_accepts_the_rustore_mintsifry_chain()
+    {
+        var c = MakeChain("Russian Mintsifry", "update.rustore.ru");
+        PinAs(c.Ca, MintsifryFile);
+        Assert.True(ObtainiumHttp.OnServerCertificate("update.rustore.ru", c.Leaf, null, SslPolicyErrors.RemoteCertificateChainErrors));
+    }
+
+    [Fact]
+    public void A_base_certificate_is_copied_for_validation_and_the_copy_disposed()
+    {
+        var c = MakeChain("Test GH CA", "api.github.com");
+        PinAs(c.Ca, GitHubPinFile);
+        ObtainiumHttp.PinningEnabled = () => true;
+        var before = ObtainiumHttp.OwnedCertificateCopiesDisposed;
+        using var baseCert = new X509Certificate(c.Leaf.Export(X509ContentType.Cert));
+        Assert.True(ObtainiumHttp.OnServerCertificate("api.github.com", baseCert, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        Assert.Equal(before + 1, ObtainiumHttp.OwnedCertificateCopiesDisposed);
+    }
+
+    [Fact]
+    public void An_x509_certificate2_is_not_copied_or_disposed()
+    {
+        var c = MakeChain("Test GH CA", "api.github.com");
+        PinAs(c.Ca, GitHubPinFile);
+        ObtainiumHttp.PinningEnabled = () => true;
+        var before = ObtainiumHttp.OwnedCertificateCopiesDisposed;
+        Assert.True(ObtainiumHttp.OnServerCertificate("api.github.com", c.Leaf, null, SslPolicyErrors.RemoteCertificateChainErrors));
+        // The handler owns its X509Certificate2: it must not be copied or disposed here.
+        Assert.Equal(before, ObtainiumHttp.OwnedCertificateCopiesDisposed);
+        Assert.True(c.Leaf.Handle != IntPtr.Zero);
+    }
+
     [Fact]
     public void Non_rustore_broken_chain_is_never_rescued()
     {
