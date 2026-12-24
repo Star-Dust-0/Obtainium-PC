@@ -36,20 +36,29 @@ public static class AuthenticodeService
         if (!File.Exists(path))
             return new SignatureInfo(SignatureState.Unknown, Detail: "File not found.");
         X509Certificate2? signer = null;
+        X509Certificate? fromFile = null;
         try
         {
-            // Both handles are CryptoAPI CERT_CONTEXTs: they must be released on every
-            // verified download, not left to the finalizer.
-            using var cert = X509Certificate.CreateFromSignedFile(path);
-            if (cert != null) signer = new X509Certificate2(cert);
+            // Both are CryptoAPI CERT_CONTEXT handles: they are released on every verified
+            // download, not left to the finalizer.
+            fromFile = X509Certificate.CreateFromSignedFile(path);
+            if (fromFile != null) signer = new X509Certificate2(fromFile);
         }
         catch
         {
             // No embedded signature (or not a PE): unsigned, not an error.
             return new SignatureInfo(SignatureState.Unsigned);
         }
+        finally
+        {
+            if (fromFile != null)
+            {
+                fromFile.Dispose();
+                Interlocked.Increment(ref CertificatesDisposed);
+            }
+        }
         if (signer == null) return new SignatureInfo(SignatureState.Unsigned);
-        using (signer)
+        try
         {
             var publisher = signer.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
             var thumbprint = signer.Thumbprint;
@@ -58,7 +67,16 @@ public static class AuthenticodeService
             var detail = trusted == 0 ? null : "WinVerifyTrust returned 0x" + trusted.ToString("X8");
             return new SignatureInfo(state, publisher, thumbprint, detail);
         }
+        finally
+        {
+            signer.Dispose();
+            Interlocked.Increment(ref CertificatesDisposed);
+        }
     }
+
+    /// Test seam: certificate handles released by Verify. A signed file inspection must add two
+    /// (the certificate read from the file and the X509Certificate2 built from it).
+    internal static int CertificatesDisposed;
 
     /// True when this release's signer differs from the one recorded for the installed release.
     /// A missing recorded signer (an older app record, or an unsigned previous release) is not a

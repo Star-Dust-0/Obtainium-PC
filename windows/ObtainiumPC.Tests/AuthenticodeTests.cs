@@ -61,20 +61,38 @@ public class AuthenticodeTests
         finally { File.Delete(path); }
     }
 
-    /// Inspecting the same signed binary over and over must not grow the process's handle count:
-    /// every verification used to leak a CryptoAPI CERT_CONTEXT per certificate and a native
-    /// string buffer per WinTrustFileInfo.
+    /// A signed file inspection opens two certificate handles; both must be released, or every
+    /// verified download leaks a CryptoAPI CERT_CONTEXT.
     [Fact]
-    public void Repeated_verification_does_not_grow_the_handle_count()
+    public void A_signed_file_releases_both_certificate_handles()
     {
         if (!OperatingSystem.IsWindows()) return; // the Windows APIs are Windows-only
         var target = Path.Combine(Environment.SystemDirectory, "cmd.exe");
         if (!File.Exists(target)) return;
-        for (var i = 0; i < 10; i++) AuthenticodeService.Verify(target); // warm the CryptoAPI caches
-        var before = System.Diagnostics.Process.GetCurrentProcess().HandleCount;
+        AuthenticodeService.Verify(target); // warm-up: provider state loads on the first call
+        var before = AuthenticodeService.CertificatesDisposed;
+        var info = AuthenticodeService.Verify(target);
+        if (info.State is not (SignatureState.Verified or SignatureState.Invalid)) return; // no signed PE here
+        Assert.Equal(before + 2, AuthenticodeService.CertificatesDisposed);
+    }
+
+    /// Soak: the handle count must stay flat once the CryptoAPI caches are warm. A leaked handle
+    /// per inspection shows up as ~300 extra handles in the second block.
+    [Fact]
+    public void Repeated_verification_keeps_the_handle_count_flat()
+    {
+        if (!OperatingSystem.IsWindows()) return; // the Windows APIs are Windows-only
+        var target = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        if (!File.Exists(target)) return;
+        for (var i = 0; i < 50; i++) AuthenticodeService.Verify(target);
+        var start = System.Diagnostics.Process.GetCurrentProcess().HandleCount;
         for (var i = 0; i < 300; i++) AuthenticodeService.Verify(target);
-        var after = System.Diagnostics.Process.GetCurrentProcess().HandleCount;
-        // A leaked handle per call would add ~300 here; tests running in parallel may add a few.
-        Assert.True(after - before < 120, $"handle count grew from {before} to {after}");
+        var afterFirst = System.Diagnostics.Process.GetCurrentProcess().HandleCount;
+        for (var i = 0; i < 300; i++) AuthenticodeService.Verify(target);
+        var afterSecond = System.Diagnostics.Process.GetCurrentProcess().HandleCount;
+        // Other tests run in parallel and may add a few handles of their own; a per-call leak
+        // would add ~300 in each block.
+        Assert.True(afterSecond - afterFirst < 120,
+            $"handle count grew by {afterSecond - afterFirst} in the second 300 inspections (start {start}, after first {afterFirst}, after second {afterSecond})");
     }
 }
