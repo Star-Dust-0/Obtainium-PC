@@ -1,0 +1,395 @@
+name: UI smoke - HF-2 evidence (language switch and split-view pane)
+
+# Manual evidence run for the HF-2 fix: the four top-level pages are cached
+# (NavigationCacheMode="Required"), which used to leave a tab in the previous
+# language and left the split view's detail pane detached after returning from
+# Settings. This run drives the real app on a Windows runner and captures:
+#   * every tab in English, then in Arabic, then back in English
+#     (nav labels asserted per tab, page content checked for Arabic text),
+#   * a download started in the pane, the app navigating to Settings while it
+#     runs, and the pane showing live progress again after the return
+#     (two readings a few seconds apart must differ).
+# Screenshots are uploaded as the hf2-shots artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref to build (empty = the ref this workflow was dispatched on)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  hf2:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Report the checked-out commit
+        shell: bash
+        run: git rev-parse HEAD
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: microsoft/setup-msbuild@v2
+      - name: Restore
+        run: msbuild windows/ObtainiumPC.sln /t:Restore /p:Configuration=Release /p:Platform=x64
+      - name: Build
+        run: msbuild windows/ObtainiumPC.sln /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true
+      - name: Seed a slow local download and a GitHub app
+        shell: pwsh
+        run: |
+          $big = Join-Path $env:RUNNER_TEMP 'slowtool.exe'
+          # Harmless installer fixture: a real PE that registers a fake "SlowTool" uninstall
+          # entry (isolated ephemeral runner), then sleeps.
+          $cs = Join-Path $env:RUNNER_TEMP 'fixture.cs'
+          @'
+          using System; using System.IO; using Microsoft.Win32; using System.Web.Script.Serialization;
+          class P { static void Main() {
+            string v = "unknown";
+            try {
+              var path = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "ObtainiumPC", "apps.json");
+              foreach (var o in (object[])new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path))) {
+                var d = (System.Collections.Generic.Dictionary<string, object>)o;
+                if (d.ContainsKey("url") && ((string)d["url"]).Contains("slowtool") && d.ContainsKey("latestVersion") && d["latestVersion"] != null) v = (string)d["latestVersion"];
+              }
+            } catch (Exception ex) { v = "err-" + ex.GetType().Name; }
+            using (var k = Registry.CurrentUser.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SlowToolFixture")) {
+              k.SetValue("DisplayName", "SlowTool"); k.SetValue("DisplayVersion", v); k.SetValue("Publisher", "local"); }
+            System.Threading.Thread.Sleep(3000);
+          } }
+          '@ | Set-Content $cs
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /r:System.Web.Extensions.dll /out:$big $cs
+          if (-not (Test-Path $big)) { throw 'fixture compile failed' }
+          $fs = [System.IO.File]::OpenWrite($big); $fs.Seek(0, 'End') | Out-Null
+          $buf = New-Object byte[] 1048576
+          foreach ($i in 1..60) { $fs.Write($buf, 0, $buf.Length) }
+          $fs.Close()
+          "slow file: $((Get-Item $big).Length) bytes"
+          $py = Join-Path $env:RUNNER_TEMP 'slow.py'
+          @'
+          import http.server, os, sys, time
+          F = sys.argv[1]
+          SIZE = os.path.getsize(F)
+          class H(http.server.BaseHTTPRequestHandler):
+              protocol_version = 'HTTP/1.1'
+              def log_message(self, fmt, *a):
+                  sys.stderr.write('%s %s\n' % (self.command, self.path)); sys.stderr.flush()
+              def _head(self, start, end, code):
+                  self.send_response(code)
+                  self.send_header('Content-Type', 'application/octet-stream')
+                  self.send_header('Accept-Ranges', 'bytes')
+                  self.send_header('ETag', '"slow-1"')
+                  self.send_header('Content-Length', str(end - start + 1))
+                  if code == 206:
+                      self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, SIZE))
+                  self.end_headers()
+              def _range(self):
+                  r = self.headers.get('Range')
+                  if r and r.startswith('bytes='):
+                      a, b = r[6:].split('-')
+                      s = int(a) if a else 0
+                      e = int(b) if b else SIZE - 1
+                      return s, min(e, SIZE - 1), 206
+                  return 0, SIZE - 1, 200
+              def do_HEAD(self):
+                  s, e, c = self._range(); self._head(s, e, c)
+              def do_GET(self):
+                  s, e, c = self._range(); self._head(s, e, c)
+                  try:
+                      with open(F, 'rb') as fh:
+                          fh.seek(s); left = e - s + 1
+                          while left > 0:
+                              chunk = fh.read(min(65536, left))
+                              self.wfile.write(chunk); left -= len(chunk)
+                              time.sleep(0.07)
+                  except Exception as ex:
+                      sys.stderr.write('abort %s\n' % ex)
+          http.server.ThreadingHTTPServer(('127.0.0.1', 8099), H).serve_forever()
+          '@ | Set-Content $py
+          $dir = Join-Path $env:LOCALAPPDATA 'ObtainiumPC'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $apps = @(
+            @{
+              id = 'seed-slow'; url = 'http://127.0.0.1:8099/slowtool.exe'
+              author = 'local'; name = 'SlowTool'; overrideSource = 'Direct File Link'
+              apkUrls = '[]'; otherAssetUrls = '[]'; preferredApkIndex = 0
+              additionalSettings = '{}'; categories = @(); pinned = $false; disabled = $false
+              installedVersion = '0'
+            }
+            @{
+              id = 'seed-npp'; url = 'https://github.com/notepad-plus-plus/notepad-plus-plus'
+              author = 'notepad-plus-plus'; name = 'Notepad++'
+              apkUrls = '[]'; otherAssetUrls = '[]'; preferredApkIndex = 0
+              additionalSettings = '{}'; categories = @(); pinned = $false; disabled = $false
+              installedVersion = '7.0'
+            }
+          )
+          ConvertTo-Json -InputObject $apps -Depth 6 | Set-Content (Join-Path $dir 'apps.json')
+          $settings = @{ FirstRunHandled = $true; UpdateIntervalMinutes = 360; CheckOnStart = $true; NotifyUpdates = $false; TrayIcon = $false }
+          ($settings | ConvertTo-Json) | Set-Content (Join-Path $dir 'settings.json')
+      - name: Enable crash dumps
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\dumps | Out-Null
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\ObtainiumPC.exe'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty $k -Name DumpFolder -Value 'C:\dumps' -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty $k -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+      - name: Language switch across every tab, and the split-view pane after a return
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class DwmFrame { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; } [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT rect, int size); public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9; }'
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class M { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, int e); }'
+          $script:shotWin = $null
+          function Shot($name) {
+            $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $x=$b.X; $y=$b.Y; $w=$b.Width; $h=$b.Height
+            if ($script:shotWin -ne $null) {
+              try {
+                $hwnd = [IntPtr]$script:shotWin.Current.NativeWindowHandle
+                $fr = New-Object DwmFrame+RECT
+                if ($hwnd -ne [IntPtr]::Zero -and
+                    [DwmFrame]::DwmGetWindowAttribute($hwnd, [DwmFrame]::DWMWA_EXTENDED_FRAME_BOUNDS, [ref]$fr, 16) -eq 0) {
+                  $fw = $fr.Right - $fr.Left; $fh = $fr.Bottom - $fr.Top
+                  if ($fw -gt 50 -and $fh -gt 50) { $x=$fr.Left; $y=$fr.Top; $w=$fw; $h=$fh }
+                } else {
+                  $r=$script:shotWin.Current.BoundingRectangle
+                  if ($r.Width -gt 50 -and $r.Height -gt 50) { $x=[int]$r.X; $y=[int]$r.Y; $w=[int]$r.Width; $h=[int]$r.Height }
+                }
+              } catch {}
+            }
+            $bmp=New-Object System.Drawing.Bitmap $w,$h
+            $g=[System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen((New-Object System.Drawing.Point $x,$y),[System.Drawing.Point]::Empty,(New-Object System.Drawing.Size $w,$h))
+            $bmp.Save("shots/$name.png"); $g.Dispose(); $bmp.Dispose()
+          }
+
+          # The slow server is started here: a process from an earlier step does not survive into this one.
+          Start-Process python -ArgumentList (Join-Path $env:RUNNER_TEMP 'slow.py'), (Join-Path $env:RUNNER_TEMP 'slowtool.exe') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'slow.log') -WindowStyle Hidden
+          $ok=$false; foreach ($i in 1..30) { Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:8099/slowtool.exe -Method Head -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
+          if (-not $ok) { throw 'slow server not reachable after 30s' }
+
+          $exe = 'windows\ObtainiumPC\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\ObtainiumPC.exe'
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 25
+          $p.Refresh()
+          if ($p.HasExited) { Shot 'exited-at-launch'; throw "app exited at launch (code $($p.ExitCode))" }
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          $wcond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $wcond)
+          if ($win -eq $null) { throw 'main window not found' }
+          $script:shotWin = $win
+
+          function FindNamed($name, $scope) {
+            $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+            foreach ($m in $scope.FindAll([System.Windows.Automation.TreeScope]::Descendants, $c)) {
+              if ($m.Current.AutomationId -notlike 'DownloadStrip*') { return $m }
+            }
+            return $null
+          }
+          function FindAutoId($id, $scope) {
+            $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+            return $scope.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+          }
+          function ClickElement($el) {
+            $invoked = $false
+            try { $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $invoked = $true } catch {}
+            if (-not $invoked) {
+              $r = $el.Current.BoundingRectangle
+              [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2))
+              Start-Sleep -Milliseconds 300
+              [M]::mouse_event(0x02,0,0,0,0); [M]::mouse_event(0x04,0,0,0,0)
+            }
+          }
+          function ClickNamed($name) {
+            foreach ($attempt in 1..6) {
+              $el = FindNamed $name $win
+              if ($el -ne $null) { ClickElement $el; return }
+              Start-Sleep 1
+            }
+            Shot "missing-$($name -replace '[^\w]','_')"
+            throw "element '$name' not found"
+          }
+          # Nav items carry a stable AutomationId, so they can be driven in any language.
+          function NavItem($id) { return FindAutoId $id $win }
+          function NavName($id) {
+            $el = NavItem $id
+            if ($el -eq $null) { return '' }
+            if ($el.Current.Name) { return $el.Current.Name }
+            $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+            $t = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+            if ($t -ne $null) { return $t.Current.Name }
+            return ''
+          }
+          function ClickNav($id) {
+            $el = NavItem $id
+            if ($el -eq $null) { throw "nav item $id not found" }
+            ClickElement $el
+            Start-Sleep 3
+            $p.Refresh(); if ($p.HasExited) { Shot "exited-nav-$id"; throw "app exited navigating to $id" }
+          }
+          function ClickPartial($prefix, $scope) {
+            foreach ($pass in 0..12) {
+              $all = $scope.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+              foreach ($el in $all) {
+                $n = $el.Current.Name
+                if ($n -and $n.StartsWith($prefix)) {
+                  if ($el.Current.AutomationId -like 'DownloadStrip*') { continue }
+                  if ($el.Current.IsOffscreen) { continue }
+                  $r = $el.Current.BoundingRectangle
+                  if ($r.Width -gt 10 -and $r.Height -gt 10) { ClickElement $el; return $el }
+                }
+              }
+              $wr = $scope.Current.BoundingRectangle
+              [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($wr.X + $wr.Width/2), [int]($wr.Y + $wr.Height/2))
+              [M]::mouse_event(0x0800,0,0,[uint32]4294967176,0)
+              Start-Sleep -Milliseconds 400
+            }
+            Shot "missing-row-$($prefix -replace '[^\w]','_')"
+            throw "row starting with '$prefix' not found"
+          }
+          # Every text the window exposes, for content checks.
+          function TextsLike($pattern) {
+            $hits = @()
+            $all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($el in $all) { $n = $el.Current.Name; if ($n -and $n -like $pattern) { $hits += $n } }
+            return $hits
+          }
+          function ArabicNames() {
+            $all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $hits = @()
+            foreach ($el in $all) { $n = $el.Current.Name; if ($n -and $n -match '[\u0600-\u06FF]') { $hits += $n } }
+            return $hits
+          }
+          function ProgressTexts() {
+            $hits = @()
+            $all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($el in $all) {
+              $n = $el.Current.Name
+              if ($n -and $el.Current.AutomationId -notlike 'DownloadStrip*' -and $n -match 'MB') { $hits += $n }
+            }
+            return $hits
+          }
+          function SetLanguage($toArabic) {
+            $comboType = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ComboBox)
+            $combos = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $comboType)
+            if ($combos.Count -lt 2) { Shot 'combo-missing'; throw 'language combo not found on Settings' }
+            try { $combos[1].GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch { throw 'language combo expand failed' }
+            Start-Sleep 2
+            if ($toArabic) { [System.Windows.Forms.SendKeys]::SendWait('{END}') }
+            else { [System.Windows.Forms.SendKeys]::SendWait('{HOME}'); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait('{DOWN}') }
+            Start-Sleep -Milliseconds 400
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep 5
+            $p.Refresh(); if ($p.HasExited) { Shot 'exited-language-switch'; throw 'app exited during the language switch' }
+          }
+          function AssertNav($expected, $tag) {
+            foreach ($pair in $expected.GetEnumerator()) {
+              $actual = NavName $pair.Key
+              if ($actual -ne $pair.Value) {
+                Shot "wrong-label-$tag-$($pair.Key)"
+                throw "$tag : nav $($pair.Key) shows '$actual', expected '$($pair.Value)'"
+              }
+            }
+            "labels ok at ${tag}: " + (($expected.GetEnumerator() | ForEach-Object { "$($_.Key)='$($_.Value)'" }) -join ', ')
+          }
+
+          $enLabels = @{ Nav_apps = 'Apps'; Nav_addapp = 'Add App'; Nav_logs = 'Logs'; Nav_settings = 'Settings' }
+          $arLabels = @{ Nav_apps = 'التطبيقات'; Nav_addapp = 'إضافة تطبيق'; Nav_logs = 'السجلات'; Nav_settings = 'الإعدادات' }
+
+          # ---- 1. the split view's pane must be live after returning from Settings ----
+          Start-Sleep 5
+          Shot 'hf2-01-apps-english'
+          ClickPartial 'SlowTool' $win | Out-Null
+          Start-Sleep 3
+          Shot 'hf2-02-pane-english'
+          if ((FindNamed 'Update' $win) -ne $null) { ClickNamed 'Update' } elseif ((FindNamed 'Install' $win) -ne $null) { ClickNamed 'Install' } else { ClickNamed 'Download' }
+          Start-Sleep 3
+          $dlg = FindNamed 'Choose a file' $root
+          if ($dlg -eq $null) { Shot 'no-asset-picker'; throw 'asset picker did not appear' }
+          $all = $dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+          $picked = $false
+          foreach ($el in $all) {
+            if ($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::RadioButton) {
+              ClickElement $el; "picked asset: $($el.Current.Name)"; $picked = $true; break
+            }
+          }
+          if (-not $picked) { Shot 'no-asset-option'; throw 'no asset to pick' }
+          Start-Sleep 1
+          ClickNamed 'Download'
+          Start-Sleep 4
+          Shot 'hf2-03-download-running'
+          "progress in the pane before leaving: " + ((ProgressTexts) -join ' | ')
+
+          # Leave the page: AppsPage detaches the pane on the way out.
+          ClickNav 'Nav_settings'
+          Shot 'hf2-04-settings-english'
+          "download text on Settings (global strip only): " + ((ProgressTexts) -join ' | ')
+
+          # Come back: the pane must show the live progress of the running download.
+          ClickNav 'Nav_apps'
+          Start-Sleep 2
+          Shot 'hf2-05-pane-after-return'
+          $paneA = (ProgressTexts) -join ' | '
+          Start-Sleep 8
+          $paneB = (ProgressTexts) -join ' | '
+          Shot 'hf2-06-pane-progress-later'
+          "pane progress after return: [$paneA]"
+          "pane progress 8s later:   [$paneB]"
+          if (-not ($paneA -match 'MB')) { Shot 'pane-no-progress'; throw 'the pane shows no download progress after returning from Settings' }
+          if ($paneA -eq $paneB) { Shot 'pane-progress-frozen'; throw "the pane's download progress did not advance after returning ($paneA)" }
+
+          # ---- 2. visit every tab in English so all of them are cached ----
+          ClickNav 'Nav_addapp'; Shot 'hf2-07-addapp-english'
+          ClickNav 'Nav_logs'; Shot 'hf2-08-logs-english'
+          ClickNav 'Nav_settings'; Shot 'hf2-09-settings-english'
+          AssertNav $enLabels 'english-before-switch'
+
+          # ---- 3. switch to Arabic: every tab, including the cached ones ----
+          SetLanguage $true
+          ClickNav 'Nav_apps'; Shot 'hf2-10-apps-arabic'
+          $ar = ArabicNames
+          "Arabic labels on Apps: $($ar.Count)"
+          if ($ar.Count -lt 5) { Shot 'apps-not-arabic'; throw "Apps page shows only $($ar.Count) Arabic labels after the switch" }
+          ClickNav 'Nav_addapp'; Shot 'hf2-11-addapp-arabic'
+          $arAdd = ArabicNames
+          "Arabic labels on Add App: $($arAdd.Count)"
+          if ($arAdd.Count -lt 5) { Shot 'addapp-not-arabic'; throw "Add App page shows only $($arAdd.Count) Arabic labels after the switch" }
+          ClickNav 'Nav_logs'; Shot 'hf2-12-logs-arabic'
+          $arLogs = ArabicNames
+          "Arabic labels on Logs: $($arLogs.Count)"
+          if ($arLogs.Count -lt 5) { Shot 'logs-not-arabic'; throw "Logs page shows only $($arLogs.Count) Arabic labels after the switch" }
+          ClickNav 'Nav_settings'; Shot 'hf2-13-settings-arabic'
+          AssertNav $arLabels 'arabic'
+
+          # ---- 4. back to English: every tab again ----
+          SetLanguage $false
+          ClickNav 'Nav_apps'; Shot 'hf2-14-apps-english-again'
+          ClickNav 'Nav_addapp'; Shot 'hf2-15-addapp-english-again'
+          ClickNav 'Nav_logs'; Shot 'hf2-16-logs-english-again'
+          ClickNav 'Nav_settings'; Shot 'hf2-17-settings-english-again'
+          AssertNav $enLabels 'english-after-return'
+
+          $p.Refresh()
+          if ($p.HasExited) { throw "app exited at the end (code $($p.ExitCode))" }
+          "HF-2 evidence run completed"
+      - name: Preserve app logs
+        if: always()
+        shell: pwsh
+        run: |
+          $logs = Join-Path $env:LOCALAPPDATA 'ObtainiumPC\logs.jsonl'
+          if (Test-Path $logs) { Copy-Item $logs shots\app-logs.jsonl }
+          Get-Content (Join-Path $env:RUNNER_TEMP 'slow.log') -ErrorAction SilentlyContinue | Select-Object -First 20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hf2-shots
+          path: shots/
