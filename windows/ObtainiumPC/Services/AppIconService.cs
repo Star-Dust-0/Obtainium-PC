@@ -21,15 +21,21 @@ public static class AppIconService
 
     private static IReadOnlyList<ObtainiumPC.Services.Detection.InstalledAppInfo>? _installed;
     private static DateTime _installedAt;
+    private static readonly object InstalledGate = new();
 
+    /// Cached for two minutes. Called from the background icon resolver now, so the cache is
+    /// guarded: two rows asking at once must not run the registry scan twice.
     private static IReadOnlyList<ObtainiumPC.Services.Detection.InstalledAppInfo> Installed()
     {
-        if (_installed == null || DateTime.UtcNow - _installedAt > TimeSpan.FromMinutes(2))
+        lock (InstalledGate)
         {
-            _installed = ObtainiumPC.Services.Detection.InstalledAppsService.ListInstalledApps();
-            _installedAt = DateTime.UtcNow;
+            if (_installed == null || DateTime.UtcNow - _installedAt > TimeSpan.FromMinutes(2))
+            {
+                _installed = ObtainiumPC.Services.Detection.InstalledAppsService.ListInstalledApps();
+                _installedAt = DateTime.UtcNow;
+            }
+            return _installed;
         }
-        return _installed;
     }
 
     /// Path of the installed program's own icon (registry DisplayIcon, else the exe in the
@@ -79,23 +85,32 @@ public static class AppIconService
 
     private static ImageSource? Build(TrackedApp app)
     {
-        try
-        {
-            var path = InstalledIconPath(app);
-            if (path != null)
-            {
-                // Cap the decode: a 192px+ source decoded per row costs memory the list never uses.
-                var bmp = new BitmapImage { DecodePixelWidth = 64 };
-                _ = LoadFromFileAsync(bmp, path);
-                return bmp;
-            }
-        }
-        catch { /* fall back to the avatar */ }
-        var uri = UriFor(app.Url);
-        return uri == null ? null : new BitmapImage(uri) { DecodePixelWidth = 64 };
+        // Nothing that touches the disk runs here: the list asks for an icon per row, and the
+        // install-path probe plus the exe's PE resources were synchronous work on the UI thread.
+        // The bitmap is returned empty and filled in by ResolveAsync.
+        var bmp = new BitmapImage { DecodePixelWidth = 64 };
+        _ = ResolveAsync(bmp, app, Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+        return bmp;
     }
 
-    private static readonly HashSet<string> _logged = new();
+    /// Resolves the icon off the UI thread, then sets it back on the UI thread (BitmapImage is
+    /// thread-affine). No local icon means the owner avatar, exactly as before.
+    private static async Task ResolveAsync(BitmapImage bmp, TrackedApp app, Microsoft.UI.Dispatching.DispatcherQueue? dispatcher)
+    {
+        void OnUi(Action action)
+        {
+            if (dispatcher == null || dispatcher.HasThreadAccess) { action(); return; }
+            dispatcher.TryEnqueue(() => action());
+        }
+        string? path = null;
+        try { path = await Task.Run(() => InstalledIconPath(app)).ConfigureAwait(false); }
+        catch { /* fall back to the avatar */ }
+        if (path != null) { OnUi(() => _ = LoadFromFileAsync(bmp, path)); return; }
+        var uri = UriFor(app.Url);
+        if (uri != null) OnUi(() => bmp.UriSource = uri);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _logged = new();
 
     private static async Task LoadFromFileAsync(BitmapImage bmp, string path)
     {
@@ -108,7 +123,8 @@ public static class AppIconService
             {
                 // Preferred: the exe's own icon resources, decoded directly (the shell thumbnail can
                 // return a generic document icon for the same file depending on cache timing).
-                var ico = ExeIconResource.TryBuildIco(path);
+                // LoadLibraryExW and the PE resource walk are disk work: never on the UI thread.
+                var ico = await Task.Run(() => ExeIconResource.TryBuildIco(path));
                 if (ico != null)
                 {
                     using var icoMem = new Windows.Storage.Streams.InMemoryRandomAccessStream();
@@ -120,14 +136,14 @@ public static class AppIconService
                     }
                     icoMem.Seek(0);
                     await bmp.SetSourceAsync(icoMem);
-                    if (_logged.Add(path + "|res"))
+                    if (_logged.TryAdd(path + "|res", 0))
                         Logging.AppLogger.Info($"icon diag: {path} source=exe-resource ({ico.Length} bytes)");
                     return;
                 }
                 var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
                 using var thumb = await file.GetThumbnailAsync(Windows.Storage.FileProperties.ThumbnailMode.SingleItem, 96);
                 if (thumb == null) return;
-                if (_logged.Add(path))
+                if (_logged.TryAdd(path, 0))
                     Logging.AppLogger.Info($"icon diag: {path} type={thumb.Type} size={thumb.OriginalWidth}x{thumb.OriginalHeight} culture={System.Globalization.CultureInfo.CurrentUICulture.Name}");
                 using var mem = new Windows.Storage.Streams.InMemoryRandomAccessStream();
                 await Windows.Storage.Streams.RandomAccessStream.CopyAsync(thumb, mem);
