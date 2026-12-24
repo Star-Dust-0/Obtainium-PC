@@ -12,6 +12,7 @@ public sealed partial class LogsPage : Page
     public LogsPage()
     {
         InitializeComponent();
+        PageCacheRegistry.Register(this);
             Loaded += (_, _) => Services.Localization.Localizer.Apply(this);
     }
 

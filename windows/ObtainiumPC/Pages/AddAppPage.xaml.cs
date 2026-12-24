@@ -49,6 +49,7 @@ namespace ObtainiumPC.Pages
         public AddAppPage()
         {
             this.InitializeComponent();
+            PageCacheRegistry.Register(this);
             Loaded += (_, _) => Services.Localization.Localizer.Apply(this);
         }
 

@@ -121,6 +121,7 @@ namespace ObtainiumPC.Pages
         public AppsPage()
         {
             this.InitializeComponent();
+            PageCacheRegistry.Register(this);
             Loaded += (_, _) => Services.Localization.Localizer.Apply(this);
             // Safety net: the page can be unloaded without OnNavigatedFrom in the split view.
             Unloaded += (_, _) =>
@@ -149,6 +150,9 @@ namespace ObtainiumPC.Pages
                 ReloadCategoryCombo();
                 await App.InitAsync();
                 if (_navigatedAway) return;
+                // The pane was detached on the way out (its own frame never raises a navigation
+                // event), so a cached return has to put its subscriptions back.
+                if (DetailFrame.Content is AppDetailPage detail) detail.Reattach();
                 ReloadRows();
             }
             catch (Exception ex) { Services.Logging.AppLogger.Error("Apps page load failed", ex); }
@@ -160,6 +164,18 @@ namespace ObtainiumPC.Pages
             Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdated;
             DetachDetailPane();
             base.OnNavigatedFrom(e);
+        }
+
+        /// Drops the pane's page entirely. Used by a language switch: the page was built from the
+        /// previous language's literals and must be rebuilt rather than reused.
+        internal void ClearDetailPane()
+        {
+            try
+            {
+                if (DetailFrame.Content is AppDetailPage detail) detail.Detach();
+                DetailFrame.Content = null;
+            }
+            catch (Exception ex) { Services.Logging.AppLogger.Warn("Clearing the detail pane failed", ex); }
         }
 
         /// The split view's detail pane lives on its own frame: navigating the main frame away never

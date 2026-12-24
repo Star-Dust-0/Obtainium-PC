@@ -84,6 +84,35 @@ namespace ObtainiumPC.Pages
         /// navigation event of its own.
         internal void Detach() => UnsubscribeAll();
 
+        /// Puts a detached split-view pane back to work when the user returns to Apps. The pane sits
+        /// on its own frame, so the main frame's navigation never reaches it: without this the page
+        /// stayed unsubscribed (no live progress, no refresh from a check that ran elsewhere).
+        /// Idempotent - every return to Apps calls it.
+        internal void Reattach()
+        {
+            _isUnloaded = false;
+            try
+            {
+                Services.Download.DownloadRegistry.ListChanged -= OnRegistryListChanged;
+                Services.Download.DownloadRegistry.ListChanged += OnRegistryListChanged;
+                Services.Updates.BackgroundUpdateService.Instance.AppsUpdated -= OnAppsUpdatedElsewhere;
+                Services.Updates.BackgroundUpdateService.Instance.AppsUpdated += OnAppsUpdatedElsewhere;
+                if (_app == null) return;
+                var fresh = App.SnapshotApps().FirstOrDefault(a => a.Id == _app.Id);
+                if (fresh == null)
+                {
+                    // The app was removed while the pane was detached: show the empty pane.
+                    _app = null;
+                    LeaveDetail();
+                    return;
+                }
+                _app = fresh;
+                AttachInFlightDownload();
+                Render();
+            }
+            catch (Exception ex) { Services.Logging.AppLogger.Warn("Detail page reattach failed", ex); }
+        }
+
         /// Detaches every static/global subscription. Idempotent, and safe to call twice (OnNavigatedFrom
         /// and Unloaded both reach it).
         private void UnsubscribeAll()

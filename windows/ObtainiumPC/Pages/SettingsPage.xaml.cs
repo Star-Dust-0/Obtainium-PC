@@ -23,6 +23,7 @@ namespace ObtainiumPC.Pages
         public SettingsPage()
         {
             this.InitializeComponent();
+            PageCacheRegistry.Register(this);
             Loaded += (_, _) => { Services.Localization.Localizer.Apply(this); BuildSectionList(); ApplyLayout(); };
             LoadValues();
             LoadAboutIdentity();

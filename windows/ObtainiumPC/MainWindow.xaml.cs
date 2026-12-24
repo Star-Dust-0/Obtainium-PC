@@ -206,7 +206,29 @@ namespace ObtainiumPC
                 _ => null
             };
             if (pageType != null)
-                ContentFrame.Navigate(pageType);
+            {
+                // The four top-level pages are cached (NavigationCacheMode="Required") so switching
+                // tabs does not rebuild a native tree. A cached page keeps the previous language's
+                // literals, so the switch has to reach all of them: drop the cache for this
+                // re-navigation (a "Required" page survives CacheSize = 0, so the pages themselves
+                // are taken out of the cache) and translate whatever is still cached in place.
+                var cacheSize = ContentFrame.CacheSize;
+                var cachedPages = Pages.PageCacheRegistry.DisableCaching();
+                // The split view's detail pane lives on its own frame and was built from the old
+                // language's literals: clear it so the pane is rebuilt, not reused.
+                if (ContentFrame.Content is Pages.AppsPage appsPage) appsPage.ClearDetailPane();
+                try
+                {
+                    ContentFrame.CacheSize = 0;
+                    ContentFrame.Navigate(pageType);
+                }
+                finally
+                {
+                    ContentFrame.CacheSize = cacheSize;
+                    Pages.PageCacheRegistry.RestoreCaching(cachedPages);
+                }
+                Pages.PageCacheRegistry.ApplyLocalizationToAll();
+            }
             }
             catch (System.Exception ex)
             {
