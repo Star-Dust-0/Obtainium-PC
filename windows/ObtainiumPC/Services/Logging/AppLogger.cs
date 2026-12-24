@@ -31,13 +31,19 @@ public static class AppLogger
     private static readonly TimeSpan Retention = TimeSpan.FromDays(7);
 
     /// One queued line with the directory that was current when it was logged: the writer must not
-    /// read the (mutable) data directory later, or a line can land in another profile's file.
-    private sealed record Queued(LogEntry Entry, string Dir);
+    /// read the (mutable) data directory later, or a line can land in another profile's file. Seq is
+    /// a monotonic write counter: with DropOldest a full queue silently discards an older line, so
+    /// counting queued items can never settle back to zero.
+    private sealed record Queued(LogEntry Entry, string Dir, long Seq);
 
     private static readonly Channel<Queued> Queue = Channel.CreateBounded<Queued>(
         new BoundedChannelOptions(8192) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
 
-    private static int _pending;
+    /// Every Write takes the next sequence number; the drain loop publishes the last one it wrote.
+    /// Flush waits for the writer to pass the number it saw, which stays correct when the queue
+    /// dropped lines on overflow.
+    private static long _enqueuedSeq;
+    private static long _processedSeq;
     private static readonly Lazy<Task> Writer = new(() => Task.Run(DrainLoopAsync));
 
     public static void Debug(string message, Exception? error = null) => Write(AppLogLevel.Debug, message, error);
@@ -50,8 +56,8 @@ public static class AppLogger
         try
         {
             var entry = new LogEntry(DateTimeOffset.Now, level, message, error?.ToString());
-            Interlocked.Increment(ref _pending);
-            if (!Queue.Writer.TryWrite(new Queued(entry, AppSettings.DataDir))) Interlocked.Decrement(ref _pending);
+            var seq = Interlocked.Increment(ref _enqueuedSeq);
+            Queue.Writer.TryWrite(new Queued(entry, AppSettings.DataDir, seq));
             _ = Writer.Value; // start the writer on first use
         }
         catch { /* logging never throws */ }
@@ -68,7 +74,12 @@ public static class AppLogger
             if (batch.Count == 0) continue;
             try { AppendBatch(batch); }
             catch { /* logging never throws */ }
-            finally { Interlocked.Add(ref _pending, -batch.Count); }
+            finally
+            {
+                // Even a dropped line is covered: the last entry of the batch carries the highest
+                // sequence number written so far, so Flush can never wait for a line that is gone.
+                Volatile.Write(ref _processedSeq, batch[^1].Seq);
+            }
         }
     }
 
@@ -79,8 +90,9 @@ public static class AppLogger
         try
         {
             _ = Writer.Value;
+            var target = Volatile.Read(ref _enqueuedSeq);
             var deadline = Environment.TickCount64 + Math.Max(0, timeoutMs);
-            while (Volatile.Read(ref _pending) > 0 && Environment.TickCount64 < deadline) Thread.Sleep(5);
+            while (Volatile.Read(ref _processedSeq) < target && Environment.TickCount64 < deadline) Thread.Sleep(5);
         }
         catch { /* ignore */ }
     }
@@ -99,6 +111,9 @@ public static class AppLogger
         lock (Gate)
         {
             var sb = new StringBuilder();
+            // One open/write/close per batch (and per rotation or directory change), not one per
+            // line: committing inside the loop turned a batch of 256 lines into 256 file writes.
+            string? currentPath = null;
             foreach (var item in batch)
             {
                 var dir = item.Dir;
@@ -109,8 +124,10 @@ public static class AppLogger
                     var f = new FileInfo(Path.Combine(dir, "logs.jsonl"));
                     _fileBytes = f.Exists ? f.Length : 0;
                 }
-                Directory.CreateDirectory(dir);
                 var path = Path.Combine(dir, "logs.jsonl");
+                if (currentPath != null && !string.Equals(currentPath, path, StringComparison.Ordinal))
+                    Commit(sb, currentPath); // the data directory changed mid-batch
+                currentPath = path;
                 var line = JsonSerializer.Serialize(item.Entry) + "\n";
                 if (_fileBytes > 0 && _fileBytes + line.Length > MaxBytes)
                 {
@@ -120,14 +137,18 @@ public static class AppLogger
                 }
                 sb.Append(line);
                 _fileBytes += line.Length;
-                Commit(sb, path);
             }
+            if (currentPath != null) Commit(sb, currentPath);
         }
     }
 
     private static void Commit(StringBuilder sb, string path)
     {
         if (sb.Length == 0) return;
+        // The directory can be gone between batches (a test swaps it, the user clears the profile):
+        // re-create it here rather than per line.
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         File.AppendAllText(path, sb.ToString());
         sb.Clear();
     }

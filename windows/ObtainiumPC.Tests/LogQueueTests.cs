@@ -50,4 +50,32 @@ public class LogQueueTests : IDisposable
         Assert.Equal(AppLogLevel.Error, entry.Level);
         Assert.Contains("inner detail", entry.Error);
     }
+
+    /// The queue drops its oldest lines when it is full (DropOldest). Counting queued lines meant
+    /// Flush kept waiting for lines that were already gone, so every later Flush paid the full
+    /// timeout; the writer now publishes a sequence number that survives the drops.
+    [Fact]
+    public void Flush_after_an_overflowing_burst_returns_immediately()
+    {
+        for (var i = 0; i < 12000; i++) AppLogger.Info("overflow " + i);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        AppLogger.Flush(2000);
+        clock.Stop();
+        Assert.True(clock.ElapsedMilliseconds < 800, $"the first Flush took {clock.ElapsedMilliseconds} ms");
+        clock.Restart();
+        AppLogger.Flush(2000);
+        Assert.True(clock.ElapsedMilliseconds < 200, $"the second Flush took {clock.ElapsedMilliseconds} ms");
+    }
+
+    /// A batch is one write, not one write per line: a burst must not produce a file open per entry.
+    [Fact]
+    public void A_burst_lands_in_the_file_in_order()
+    {
+        for (var i = 0; i < 500; i++) AppLogger.Info("ordered " + i);
+        AppLogger.Flush();
+        var written = AppLogger.GetLogs().Where(e => e.Message.StartsWith("ordered ")).Select(e => e.Message).ToList();
+        Assert.Equal(500, written.Count);
+        Assert.Equal("ordered 0", written[0]);
+        Assert.Equal("ordered 499", written[^1]);
+    }
 }
