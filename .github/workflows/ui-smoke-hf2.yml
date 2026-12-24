@@ -130,7 +130,7 @@ jobs:
             }
           )
           ConvertTo-Json -InputObject $apps -Depth 6 | Set-Content (Join-Path $dir 'apps.json')
-          $settings = @{ FirstRunHandled = $true; UpdateIntervalMinutes = 360; CheckOnStart = $true; NotifyUpdates = $false; TrayIcon = $false }
+          $settings = @{ FirstRunHandled = $true; UpdateIntervalMinutes = 360; CheckOnStart = $true; NotifyUpdates = $false; TrayIcon = $false; ShowSidePane = $true }
           ($settings | ConvertTo-Json) | Set-Content (Join-Path $dir 'settings.json')
       - name: Enable crash dumps
         shell: pwsh
@@ -186,6 +186,11 @@ jobs:
           $wcond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
           $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $wcond)
           if ($win -eq $null) { throw 'main window not found' }
+          # The runner opens the window small (754x512), where the split view is off: the side pane
+          # only appears at >= 860 px of content width. Give the window room.
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Win { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags); }'
+          [Win]::SetWindowPos([IntPtr]$win.Current.NativeWindowHandle, [IntPtr]::Zero, 20, 20, 1400, 950, 0x0040) | Out-Null
+          Start-Sleep 4
           $script:shotWin = $win
 
           function FindNamed($name, $scope) {
@@ -269,14 +274,32 @@ jobs:
             foreach ($el in $all) { $n = $el.Current.Name; if ($n -and $n -match '[\u0600-\u06FF]') { $hits += $n } }
             return $hits
           }
-          function ProgressTexts() {
+          # The side pane sits in the right half of the window; the bottom download strip spans the
+          # whole width, and a list row can carry the same "x MB of y MB" text, so position and the
+          # pane's own control names decide what counts.
+          function PaneMid() { $wr = $win.Current.BoundingRectangle; return $wr.X + $wr.Width / 2 }
+          function PaneProgress() {
+            $mid = PaneMid
             $hits = @()
             $all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
             foreach ($el in $all) {
               $n = $el.Current.Name
-              if ($n -and $el.Current.AutomationId -notlike 'DownloadStrip*' -and $n -match 'MB') { $hits += $n }
+              $r = $el.Current.BoundingRectangle
+              if (-not $n) { continue }
+              if ($el.Current.AutomationId -like 'DownloadStrip*') { continue }
+              if ($r.X -lt $mid) { continue }
+              if ($n -match 'MB of' -or $n -eq 'Download progress') { $hits += $n }
             }
             return $hits
+          }
+          function AssertPanePresent($tag) {
+            $mid = PaneMid
+            $all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($el in $all) {
+              if ($el.Current.Name -eq 'SlowTool' -and $el.Current.BoundingRectangle.X -gt $mid) { return }
+            }
+            Shot "no-pane-$tag"
+            throw "the split view's side pane is not showing the selected app at $tag"
           }
           function SetLanguage($toArabic) {
             $comboType = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ComboBox)
@@ -311,6 +334,7 @@ jobs:
           ClickPartial 'SlowTool' $win | Out-Null
           Start-Sleep 3
           Shot 'hf2-02-pane-english'
+          AssertPanePresent 'english'
           if ((FindNamed 'Update' $win) -ne $null) { ClickNamed 'Update' } elseif ((FindNamed 'Install' $win) -ne $null) { ClickNamed 'Install' } else { ClickNamed 'Download' }
           Start-Sleep 3
           $dlg = FindNamed 'Choose a file' $root
@@ -327,20 +351,22 @@ jobs:
           ClickNamed 'Download'
           Start-Sleep 4
           Shot 'hf2-03-download-running'
-          "progress in the pane before leaving: " + ((ProgressTexts) -join ' | ')
+          $paneStart = (PaneProgress) -join ' | '
+          "progress in the pane before leaving: [$paneStart]"
+          if (-not ($paneStart -match 'MB')) { Shot 'pane-no-progress-before-leaving'; throw "the pane shows no download progress before leaving ($paneStart)" }
 
           # Leave the page: AppsPage detaches the pane on the way out.
           ClickNav 'Nav_settings'
           Shot 'hf2-04-settings-english'
-          "download text on Settings (global strip only): " + ((ProgressTexts) -join ' | ')
 
           # Come back: the pane must show the live progress of the running download.
           ClickNav 'Nav_apps'
           Start-Sleep 2
           Shot 'hf2-05-pane-after-return'
-          $paneA = (ProgressTexts) -join ' | '
+          AssertPanePresent 'after-return'
+          $paneA = (PaneProgress) -join ' | '
           Start-Sleep 8
-          $paneB = (ProgressTexts) -join ' | '
+          $paneB = (PaneProgress) -join ' | '
           Shot 'hf2-06-pane-progress-later'
           "pane progress after return: [$paneA]"
           "pane progress 8s later:   [$paneB]"
