@@ -60,4 +60,21 @@ public class AuthenticodeTests
         try { Assert.Equal(SignatureState.Unsigned, AuthenticodeService.Verify(path).State); }
         finally { File.Delete(path); }
     }
+
+    /// Inspecting the same signed binary over and over must not grow the process's handle count:
+    /// every verification used to leak a CryptoAPI CERT_CONTEXT per certificate and a native
+    /// string buffer per WinTrustFileInfo.
+    [Fact]
+    public void Repeated_verification_does_not_grow_the_handle_count()
+    {
+        if (!OperatingSystem.IsWindows()) return; // the Windows APIs are Windows-only
+        var target = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        if (!File.Exists(target)) return;
+        for (var i = 0; i < 10; i++) AuthenticodeService.Verify(target); // warm the CryptoAPI caches
+        var before = System.Diagnostics.Process.GetCurrentProcess().HandleCount;
+        for (var i = 0; i < 300; i++) AuthenticodeService.Verify(target);
+        var after = System.Diagnostics.Process.GetCurrentProcess().HandleCount;
+        // A leaked handle per call would add ~300 here; tests running in parallel may add a few.
+        Assert.True(after - before < 120, $"handle count grew from {before} to {after}");
+    }
 }

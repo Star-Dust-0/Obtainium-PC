@@ -38,7 +38,9 @@ public static class AuthenticodeService
         X509Certificate2? signer = null;
         try
         {
-            var cert = X509Certificate.CreateFromSignedFile(path);
+            // Both handles are CryptoAPI CERT_CONTEXTs: they must be released on every
+            // verified download, not left to the finalizer.
+            using var cert = X509Certificate.CreateFromSignedFile(path);
             if (cert != null) signer = new X509Certificate2(cert);
         }
         catch
@@ -47,12 +49,15 @@ public static class AuthenticodeService
             return new SignatureInfo(SignatureState.Unsigned);
         }
         if (signer == null) return new SignatureInfo(SignatureState.Unsigned);
-        var publisher = signer.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
-        var thumbprint = signer.Thumbprint;
-        var trusted = TrustResult(path);
-        var state = trusted == 0 ? SignatureState.Verified : SignatureState.Invalid;
-        var detail = trusted == 0 ? null : "WinVerifyTrust returned 0x" + trusted.ToString("X8");
-        return new SignatureInfo(state, publisher, thumbprint, detail);
+        using (signer)
+        {
+            var publisher = signer.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
+            var thumbprint = signer.Thumbprint;
+            var trusted = TrustResult(path);
+            var state = trusted == 0 ? SignatureState.Verified : SignatureState.Invalid;
+            var detail = trusted == 0 ? null : "WinVerifyTrust returned 0x" + trusted.ToString("X8");
+            return new SignatureInfo(state, publisher, thumbprint, detail);
+        }
     }
 
     /// True when this release's signer differs from the one recorded for the installed release.
@@ -92,9 +97,11 @@ public static class AuthenticodeService
         var fileInfo = new WinTrustFileInfo { cbStruct = Marshal.SizeOf<WinTrustFileInfo>(), pcwszFilePath = path };
         var filePtr = Marshal.AllocHGlobal(fileInfo.cbStruct);
         var dataPtr = IntPtr.Zero;
+        var fileStructMarshaled = false;
         try
         {
             Marshal.StructureToPtr(fileInfo, filePtr, false);
+            fileStructMarshaled = true;
             var data = new WinTrustData
             {
                 cbStruct = Marshal.SizeOf<WinTrustData>(),
@@ -113,6 +120,10 @@ public static class AuthenticodeService
         finally
         {
             if (dataPtr != IntPtr.Zero) Marshal.FreeHGlobal(dataPtr);
+            // StructureToPtr allocated the native LPWStr buffer for pcwszFilePath inside this
+            // block: free the structure's innards before the block itself, or every call leaks
+            // that string. WinTrustData holds only blittable fields, so it needs no destroy.
+            if (fileStructMarshaled) Marshal.DestroyStructure<WinTrustFileInfo>(filePtr);
             Marshal.FreeHGlobal(filePtr);
         }
     }
