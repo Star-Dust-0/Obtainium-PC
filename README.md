@@ -20,12 +20,6 @@ Track apps by their release pages, get told when a new version is out, and downl
 
 </div>
 
-## Introducing Obtainium-PC
-
-This is the first introductory release of Obtainium-PC for Windows. It introduces the app and its features, rather than an update or a set of fixes to an earlier public version.
-
-Obtainium-PC is a native Windows (WinUI 3) port of [Obtainium](https://github.com/ImranR98/Obtainium) by ImranR98.
-
 ## Features
 
 | | Feature | What it does |
@@ -58,8 +52,6 @@ GitHub, GitLab, Forgejo (including Codeberg), SourceForge, SourceHut, itch.io, J
 
 <img src="windows/docs/screenshots/user-add-app.jpg" alt="Add App page" width="820">
 
-The screenshots below come from the automated UI test run of this build, with test data.
-
 <details open>
 <summary><b>Add App</b></summary>
 <br>
@@ -86,12 +78,12 @@ The screenshots below come from the automated UI test run of this build, with te
 
 ## Install
 
-Download from the [Obtainium-PC v1.0](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest):
+Download the latest release from the [releases page](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest). The file names carry the version shown there:
 
 | File | Use it when |
 |---|---|
-| `Obtainium-PC-v1.0-win-x64-Setup.exe` | You want the normal installer. It installs to `C:\Program Files\Obtainium-PC` and asks for administrator permission. |
-| `Obtainium-PC-v1.0-win-x64-portable.zip` | You want to unzip anywhere and run `ObtainiumPC.exe`. |
+| `Obtainium-PC-v<version>-win-x64-Setup.exe` | You want the normal installer. It installs to `C:\Program Files\Obtainium-PC` and asks for administrator permission. |
+| `Obtainium-PC-v<version>-win-x64-portable.zip` | You want to unzip anywhere and run `ObtainiumPC.exe`. |
 
 Windows 10 1809 or newer, 64-bit. Not code-signed, so Windows SmartScreen may warn on first run.
 
@@ -102,9 +94,7 @@ Windows 10 1809 or newer, 64-bit. Not code-signed, so Windows SmartScreen may wa
 
 <br>
 
-- A native crash (0xc000027b) was observed during development. It has not been reproduced in repeated stress testing and its cause is unknown. This build is not claimed to be stable.
 - The metered and battery checks use Windows' own state and were not tested on a real laptop.
-- Self-update was tested against a local test server and, after publishing, against the public releases of this repository.
 - Some store-specific error messages are still English only.
 
 </details>
