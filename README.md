@@ -1,107 +1,107 @@
 <div align="center">
 
-<img src="assets/graphics/icon-512x512.png" alt="Obtainium-PC icon" width="220" height="220">
+<img src="assets/graphics/icon-512x512.png" alt="أيقونة Obtainium-PC" width="220" height="220">
 
 # Obtainium-PC
 
-**Get Windows app updates straight from the source.**
+**تحديثات برامج ويندوز من المصدر مباشرة.**
 
-Track apps by their release pages, get told when a new version is out, and download it, all from one native Windows app.
+تابع التطبيقات من صفحات إصداراتها، واعرف أول ما تطلع نسخة جديدة، ونزّلها، كله من تطبيق ويندوز أصلي واحد.
 
-[![Release](https://img.shields.io/badge/release-latest-orange)](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%201809%2B%20x64-blue)
-![License](https://img.shields.io/badge/license-GPL--3.0-green)
+[![أحدث إصدار](https://img.shields.io/badge/release-latest-orange)](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest)
+![المنصة](https://img.shields.io/badge/platform-Windows%2010%201809%2B%20x64-blue)
+![الترخيص](https://img.shields.io/badge/license-GPL--3.0-green)
 
-[**Download**](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [Known limits](#known-limits)
+[**التحميل**](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest) · [المميزات](#المميزات) · [الشاشات](#الشاشات) · [الحدود المعروفة](#الحدود-المعروفة)
 
 <br>
 
-<img src="windows/docs/screenshots/user-apps.jpg" alt="Apps list with the app detail pane" width="820">
+<img src="windows/docs/screenshots/user-apps.jpg" alt="قائمة التطبيقات مع لوحة تفاصيل التطبيق" width="820">
 
 </div>
 
-## Features
+## المميزات
 
-| | Feature | What it does |
+| | الميزة | اللي بتعمله |
 |---|---|---|
-| ➕ | **Add by URL** | Paste a release page link. The app finds the latest release and the Windows files in it. |
-| 👁 | **Track-only mode** | Follow an app's releases without installing anything through the program. |
-| 🪟 | **Windows-only tracking** | Android store sources and APK-only releases are refused when adding, and Android records in an import are skipped with a note. Nothing already saved is deleted. |
-| 🩺 | **Update health** | See which apps are current, outdated, unchecked or failing. Ignore or restore individual apps. |
-| ⏳ | **Minimum update age** | Enforced when an update is applied. |
-| 🔁 | **Download retries** | On timeouts, network errors, 429 and 5xx. |
-| 🗂 | **Categories** | Group apps, and switch on "Skip update checks" for a whole category. |
-| 🔋 | **Background check guards** | "Don't check on a metered connection" and "Don't check on battery power". Both are off by default and affect background checks only. Manual update checks still run. |
-| 📦 | **Download size** | The detail page shows the size of the selected file when it is known. |
-| 💾 | **Import and export** | Export your app list, with optional automatic export after changes, and import it back. Existing records are kept as they are. |
-| 🎨 | **Look and language** | Light and dark themes, many languages including right-to-left, filter and sort, and `obtainium://` deep links. |
-| 🛡 | **Visible installers** | Installers run visibly. Nothing is installed silently. |
+| ➕ | **إضافة برابط** | الصق لينك صفحة إصدارات. التطبيق يلاقي أحدث إصدار وملفات ويندوز اللي جواه. |
+| 👁 | **وضع المتابعة فقط** | تابع إصدارات تطبيق من غير ما تثبّت أي حاجة عن طريق البرنامج. |
+| 🪟 | **متابعة ويندوز بس** | مصادر متاجر أندرويد وإصدارات APK بس بيترفضوا وقت الإضافة، وسجلات أندرويد في أي استيراد بتتخطّى مع ملاحظة. أي حاجة محفوظة أصلاً مش بتتمسح. |
+| 🩺 | **حالة التحديثات** | شوف أنهي تطبيقات محدّثة وأنهي قديمة وأنهي لسه ما اتفحصتش وأنهي بتفشل. تجاهل أو رجّع أي تطبيق. |
+| ⏳ | **أقل عمر للتحديث** | بيتم تطبيقه وقت تثبيت التحديث. |
+| 🔁 | **إعادة محاولة التنزيل** | عند انتهاء الوقت وأخطاء الشبكة و429 و5xx. |
+| 🗂 | **التصنيفات** | جمّع التطبيقات، واقفل «تخطّي فحص التحديثات» لتصنيف كامل. |
+| 🔋 | **حماية الفحص في الخلفية** | «ما تفحصش على اتصال محدود» و«ما تفحصش على البطارية». الاتنين مقفولين افتراضيًا وبيأثروا على الفحص في الخلفية بس. الفحص اليدوي بيشتغل عادي. |
+| 📦 | **حجم التنزيل** | صفحة التفاصيل بتعرض حجم الملف المختار لما يكون معروف. |
+| 💾 | **استيراد وتصدير** | صدّر قائمة تطبيقاتك، مع تصدير تلقائي اختياري بعد كل تغيير، واستوردها تاني. السجلات الموجودة بتفضل زي ما هي. |
+| 🎨 | **الشكل واللغة** | وضع فاتح ووضع غامق، ولغات كتير منها من اليمين لليسار، وفلترة وترتيب، ولينكات `obtainium://`. |
+| 🛡 | **مثبّتات ظاهرة** | المثبّتات بتشتغل ظاهرة. مفيش حاجة بتتثبت في السر. |
 
 <details>
-<summary><b>Supported sources</b></summary>
+<summary><b>المصادر المدعومة</b></summary>
 
 <br>
 
-GitHub, GitLab, Forgejo (including Codeberg), SourceForge, SourceHut, itch.io, Jenkins, any HTML page, and direct file links.
+GitHub وGitLab وForgejo (منها Codeberg) وSourceForge وSourceHut وitch.io وJenkins وأي صفحة HTML وأي لينك ملف مباشر.
 
 </details>
 
-## Screenshots
+## الشاشات
 
-<img src="windows/docs/screenshots/user-apps.jpg" alt="Apps page" width="820">
+<img src="windows/docs/screenshots/user-apps.jpg" alt="صفحة التطبيقات" width="820">
 
-<img src="windows/docs/screenshots/user-add-app.jpg" alt="Add App page" width="820">
+<img src="windows/docs/screenshots/user-add-app.jpg" alt="صفحة إضافة تطبيق" width="820">
 
 <details open>
-<summary><b>Add App</b></summary>
+<summary><b>إضافة تطبيق</b></summary>
 <br>
-<img src="windows/docs/screenshots/02-add.png" alt="Add App" width="820">
+<img src="windows/docs/screenshots/02-add.png" alt="إضافة تطبيق" width="820">
 </details>
 
 <details>
-<summary><b>Update Health</b></summary>
+<summary><b>حالة التحديثات</b></summary>
 <br>
-<img src="windows/docs/screenshots/03-health.png" alt="Update Health" width="820">
+<img src="windows/docs/screenshots/03-health.png" alt="حالة التحديثات" width="820">
 </details>
 
 <details>
-<summary><b>Import / Export</b></summary>
+<summary><b>استيراد وتصدير</b></summary>
 <br>
-<img src="windows/docs/screenshots/04-importexport.png" alt="Import and Export" width="820">
+<img src="windows/docs/screenshots/04-importexport.png" alt="استيراد وتصدير" width="820">
 </details>
 
 <details>
-<summary><b>Settings</b></summary>
+<summary><b>الإعدادات</b></summary>
 <br>
-<img src="windows/docs/screenshots/06-settings.png" alt="Settings" width="820">
+<img src="windows/docs/screenshots/06-settings.png" alt="الإعدادات" width="820">
 </details>
 
-## Install
+## التثبيت
 
-Download the latest release from the [releases page](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest). The file names carry the version shown there:
+نزّل أحدث إصدار من [صفحة الإصدارات](https://github.com/Star-Dust-0/Obtainium-PC/releases/latest). أسماء الملفات بتحمل رقم النسخة اللي على الصفحة:
 
-| File | Use it when |
+| الملف | استخدمه لما |
 |---|---|
-| `Obtainium-PC-v<version>-win-x64-Setup.exe` | You want the normal installer. It installs to `C:\Program Files\Obtainium-PC` and asks for administrator permission. |
-| `Obtainium-PC-v<version>-win-x64-portable.zip` | You want to unzip anywhere and run `ObtainiumPC.exe`. |
+| `Obtainium-PC-v<version>-win-x64-Setup.exe` | عايز المثبّت العادي. بيثبّت في `C:\Program Files\Obtainium-PC` وبيطلب صلاحية مسؤول. |
+| `Obtainium-PC-v<version>-win-x64-portable.zip` | عايز تفك ضغط في أي مكان وتشغّل `ObtainiumPC.exe`. |
 
-Windows 10 1809 or newer, 64-bit. Not code-signed, so Windows SmartScreen may warn on first run.
+ويندوز 10 إصدار 1809 أو أحدث، 64-بت. التطبيق مش موقّع إلكترونيًا، فـSmartScreen ممكن يحذّرك أول تشغيل.
 
-## Known limits
+## الحدود المعروفة
 
 <details open>
-<summary><b>Read before you rely on it</b></summary>
+<summary><b>اقرا ده قبل ما تعتمد عليه</b></summary>
 
 <br>
 
-- The metered and battery checks use Windows' own state and were not tested on a real laptop.
-- Some store-specific error messages are still English only.
+- فحص الاتصال المحدود والبطارية بيستخدموا حالة ويندوز نفسها، وما اتجربوش على لابتوب حقيقي.
+- بعض رسائل الأخطاء الخاصة بالمتاجر لسه بالإنجليزي بس.
 
 </details>
 
-## Credit and license
+## الحقوق والترخيص
 
-Obtainium-PC is a Windows port of [Obtainium](https://github.com/ImranR98/Obtainium) by ImranR98. All credit for the original idea, design and icon goes to the original author. This project keeps the original GPL-3.0 license (see [LICENSE.txt](LICENSE.txt)). The translation source files in `assets/translations` come from the original project.
+Obtainium-PC نسخة ويندوز من [Obtainium](https://github.com/ImranR98/Obtainium) لـImranR98. كل الفضل في الفكرة والتصميم والأيقونة الأصلية لصاحبها. المشروع ده محتفظ برخصة GPL-3.0 الأصلية (شوف [LICENSE.txt](LICENSE.txt)). ملفات الترجمة في `assets/translations` جاية من المشروع الأصلي.
 
 <div align="center">
 
